@@ -1,0 +1,146 @@
+// @ts-check
+import { keyMatcher } from "./scan.js";
+
+/**
+ * @typedef {import("./parse.js").ParsedEnv} ParsedEnv
+ * @typedef {import("./scan.js").Usage} Usage
+ * @typedef {import("./scan.js").ScanResult} ScanResult
+ * @typedef {"error" | "warning"} Severity
+ * @typedef {"undocumented" | "defaulted" | "unused" | "missing" | "empty" | "extra" | "duplicate" | "syntax"} Code
+ * @typedef {{
+ *   severity: Severity,
+ *   code: Code,
+ *   key?: string,
+ *   file: string,
+ *   line?: number,
+ *   message: string,
+ *   usages?: Usage[],
+ * }} Finding
+ * @typedef {{
+ *   example: ParsedEnv,
+ *   exampleFile: string,
+ *   env?: ParsedEnv | null,
+ *   envFile?: string,
+ *   scan?: ScanResult | null,
+ *   strict?: boolean,
+ * }} CheckInput
+ */
+
+/**
+ * Cross-checks three sources of truth: the code, .env.example and (when present) .env.
+ * Findings carry key names, files and line numbers only — values are never copied,
+ * so a report can't leak a secret.
+ *
+ * Reads with a fallback in code come back as `defaulted` (a warning) instead of `undocumented`;
+ * callers decide whether to show them.
+ *
+ * @param {CheckInput} input
+ * @returns {Finding[]}
+ */
+export function check({ example, exampleFile, env = null, envFile = ".env", scan = null, strict = false }) {
+  /** @type {Severity} */
+  const warn = strict ? "error" : "warning";
+  /** @type {Finding[]} */
+  const findings = [];
+
+  /** @type {[ParsedEnv, string][]} */
+  const files = [[example, exampleFile]];
+  if (env) files.push([env, envFile]);
+  for (const [parsed, file] of files) {
+    for (const e of parsed.errors) findings.push({ severity: "error", code: "syntax", file, line: e.line, message: e.message });
+    for (const d of parsed.duplicates) {
+      findings.push({
+        severity: warn,
+        code: "duplicate",
+        key: d.key,
+        file,
+        line: d.lines[d.lines.length - 1],
+        message: `defined ${d.lines.length} times (lines ${d.lines.join(", ")})`,
+      });
+    }
+  }
+
+  if (scan) {
+    const exampleLower = new Set([...example.entries.keys()].map((k) => k.toLowerCase()));
+    for (const [key, uses] of [...scan.usages].sort(([a], [b]) => a.localeCompare(b))) {
+      const ci = uses.every((u) => u.ci);
+      if (example.entries.has(key) || (ci && exampleLower.has(key.toLowerCase()))) continue;
+      const provided = scan.provided.get(key.toLowerCase());
+      if (provided && (ci || provided.key === key)) continue;
+      const defaulted = uses.every((u) => u.optional);
+      findings.push({
+        severity: defaulted ? warn : "error",
+        code: defaulted ? "defaulted" : "undocumented",
+        key,
+        file: uses[0].file,
+        line: uses[0].line,
+        message: defaulted ? `has a default in code, missing from ${exampleFile}` : `used in code, missing from ${exampleFile}`,
+        usages: uses,
+      });
+    }
+
+    const consumed = consumedBy(scan);
+    for (const [key, entry] of example.entries) {
+      if (!consumed(key)) {
+        findings.push({ severity: warn, code: "unused", key, file: exampleFile, line: entry.line, message: "documented but never read in code" });
+      }
+    }
+  }
+
+  if (env) {
+    // a key the code reads with a fallback (or not at all) can be left out of .env: that's a warning, not an error
+    const needed = (/** @type {string} */ key) => !scan || Boolean(scan.usages.get(key)?.some((u) => !u.optional));
+    for (const [key, entry] of example.entries) {
+      const actual = env.entries.get(key);
+      if (!actual) {
+        const severity = needed(key) ? "error" : warn;
+        findings.push({ severity, code: "missing", key, file: exampleFile, line: entry.line, message: `not set in ${envFile}` });
+      } else if (actual.value === "") {
+        findings.push({ severity: warn, code: "empty", key, file: envFile, line: actual.line, message: "is empty" });
+      }
+    }
+    for (const [key, entry] of env.entries) {
+      if (!example.entries.has(key)) {
+        findings.push({ severity: warn, code: "extra", key, file: envFile, line: entry.line, message: `not documented in ${exampleFile}` });
+      }
+    }
+  }
+
+  // errors first; sort is stable, so the order inside each group is kept
+  return findings.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "error" ? -1 : 1));
+}
+
+/**
+ * Does anything read this key: the code, a bound .NET config section, appsettings.json, or an SDK / framework / image?
+ *
+ * @param {ScanResult} scan
+ * @returns {(key: string) => boolean}
+ */
+function consumedBy(scan) {
+  const ciKeys = new Set([...scan.usages].filter(([, uses]) => uses.some((u) => u.ci)).map(([k]) => k.toLowerCase()));
+  const sections = [...scan.sections.keys()].map((p) => p.toLowerCase());
+  const implicit = keyMatcher(scan.implicit.flatMap((i) => i.keys));
+  return (key) => {
+    const lower = key.toLowerCase();
+    if (scan.usages.has(key) || ciKeys.has(lower) || implicit(key)) return true;
+    if (sections.some((p) => lower.startsWith(p))) return true;
+    return /(^|\/)appsettings[^/]*\.json$/i.test(scan.provided.get(lower)?.source ?? "");
+  };
+}
+
+/**
+ * Text to append to .env.example so every given key gets an empty entry,
+ * each with a comment pointing at where the code reads it.
+ *
+ * @param {Finding[]} findings `undocumented` (and, if wanted, `defaulted`) findings
+ * @param {boolean} fileIsEmpty
+ */
+export function fixText(findings, fileIsEmpty) {
+  const add = findings.filter((f) => (f.code === "undocumented" || f.code === "defaulted") && f.key);
+  if (add.length === 0) return "";
+  const lines = fileIsEmpty ? [] : [""];
+  lines.push("# added by envsonar");
+  // the hint goes on its own line: Docker's env_file and some loaders treat inline `#` as part of the value
+  for (const f of add) lines.push(`# read in ${f.file}:${f.line}${f.code === "defaulted" ? " (has a default)" : ""}`, `${f.key}=`);
+  return lines.join("\n") + "\n";
+}

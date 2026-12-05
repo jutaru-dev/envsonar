@@ -1,0 +1,39 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node --test
+      - name: envsonar on its own demo
+        shell: bash
+        run: |
+          set +e
+          node bin/envsonar.js examples/demo --json > report.json
+          code=$?
+          set -e
+          test "$code" -eq 1
+          node -e "const r = require('./report.json'); const k = r.findings.map((f) => f.code + ' ' + f.key).join(','); if (k !== 'undocumented STRIPE_SECRET_KEY,undocumented WORKER_QUEUE_URL,unused LEGACY_FLAG') { console.error(k); process.exit(1) }"
+
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save typescript@5.9.3 @types/node@22
+      - run: npx tsc -p jsconfig.json

@@ -1,0 +1,46 @@
+{
+  "name": "@jutaru-dev/envsonar",
+  "version": "0.1.0",
+  "description": "Catches env vars your code reads but .env.example forgot — and knows which ones .NET config, pydantic, Prisma, compose and SDKs read for you. Zero dependencies, never prints a value.",
+  "type": "module",
+  "bin": {
+    "envsonar": "bin/envsonar.js"
+  },
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc -p jsconfig.json"
+  },
+  "keywords": [
+    "dotenv",
+    "env",
+    "env-example",
+    "environment-variables",
+    "lint",
+    "ci",
+    "github-actions",
+    "monorepo",
+    "aspnetcore",
+    "pydantic-settings",
+    "prisma",
+    "docker-compose",
+    "laravel"
+  ],
+  "author": "Jutaru (https://github.com/jutaru-dev)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jutaru-dev/envsonar.git"
+  },
+  "bugs": "https://github.com/jutaru-dev/envsonar/issues",
+  "homepage": "https://github.com/jutaru-dev/envsonar#readme"
+}

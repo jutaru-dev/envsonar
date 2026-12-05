@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="921" height="290" viewBox="0 0 921 290" role="img" aria-label="envsonar run on a monorepo with Next.js, ASP.NET Core, a Python worker and Docker Compose">
+<rect x="0.5" y="0.5" width="920" height="289" rx="10" fill="#0d1117" stroke="#30363d"/>
+<circle cx="24" cy="24" r="6" fill="#ff5f57"/>
+<circle cx="44" cy="24" r="6" fill="#febc2e"/>
+<circle cx="64" cy="24" r="6" fill="#28c840"/>
+<text x="460" y="28" fill="#7d8590" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12" text-anchor="middle">examples/demo</text>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="14">
+<text y="62"><tspan x="24.0" fill="#58a6ff">$</tspan><tspan fill="#c9d1d9"> npx @jutaru-dev/envsonar</tspan></text>
+<text y="84"><tspan x="24.0" fill="#7d8590">envsonar · 5 files scanned · 9 keys in code · 8 in .env.example</tspan></text>
+<text y="106"><tspan x="24.0" fill="#7d8590">also read by: Next.js, OpenAI SDK, AWS SDK, ASP.NET Core, Docker Compose, postgres image</tspan></text>
+<text y="150"><tspan x="40.8" fill="#ff7b72" font-weight="700">✗</tspan><tspan x="57.6" fill="#f0f6fc" font-weight="700">STRIPE_SECRET_KEY</tspan><tspan x="217.2" fill="#c9d1d9">used in code, missing from .env.example</tspan><tspan x="561.6" fill="#7d8590">apps/web/src/app/api/checkout/route.ts:3</tspan></text>
+<text y="172"><tspan x="40.8" fill="#ff7b72" font-weight="700">✗</tspan><tspan x="57.6" fill="#f0f6fc" font-weight="700">WORKER_QUEUE_URL</tspan><tspan x="217.2" fill="#c9d1d9">used in code, missing from .env.example</tspan><tspan x="561.6" fill="#7d8590">worker/settings.py:7</tspan></text>
+<text y="194"><tspan x="40.8" fill="#e3b341" font-weight="700">!</tspan><tspan x="57.6" fill="#f0f6fc" font-weight="700">LEGACY_FLAG</tspan><tspan x="217.2" fill="#c9d1d9">documented but never read in code</tspan><tspan x="561.6" fill="#7d8590">.env.example:13</tspan></text>
+<text y="238"><tspan x="24.0" fill="#ff7b72">2 errors</tspan><tspan fill="#c9d1d9">, </tspan><tspan fill="#e3b341">1 warning</tspan><tspan fill="#7d8590"> · run envsonar --fix to add 2 keys to .env.example</tspan></text>
+<text y="260"><tspan x="24.0" fill="#7d8590">2 keys with a default in code not in .env.example — show with --optional</tspan></text>
+</g>
+</svg>

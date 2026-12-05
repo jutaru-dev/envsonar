@@ -1,0 +1,176 @@
+# envsonar
+
+[![ci](https://github.com/jutaru-dev/envsonar/actions/workflows/ci.yml/badge.svg)](https://github.com/jutaru-dev/envsonar/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@jutaru-dev/envsonar?color=2f74ff)](https://www.npmjs.com/package/@jutaru-dev/envsonar)
+![dependencies](https://img.shields.io/badge/dependencies-0-2f74ff)
+![node](https://img.shields.io/badge/node-%E2%89%A520-2f74ff)
+![license](https://img.shields.io/badge/license-MIT-2f74ff)
+
+**Catches the env vars your code reads but `.env.example` forgot — and knows which ones your framework reads for you.**
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/jutaru-dev/envsonar/main/assets/demo.svg" alt="envsonar on a monorepo: two keys missing from .env.example, one documented key nobody reads" width="100%">
+</p>
+
+Checking `.env.example` against the code isn't a new idea, and the simple version is easy: grep for `process.env.X` and `os.getenv("X")`. The trouble is that real projects mostly don't read config that way. ASP.NET Core turns `config["Jwt:Key"]` into `Jwt__Key`. pydantic-settings derives names from class fields. A zod schema parses `process.env` in one place. The postgres image reads `POSTGRES_PASSWORD` and the OpenAI SDK reads `OPENAI_API_KEY` without a single line of your code naming them.
+
+A grep-only check misses the first group and calls the second one "unused". After a week of false alarms people switch it off. envsonar is built around that problem: it understands how each stack reads configuration, so what it reports is worth fixing.
+
+## What that means on a real project
+
+The demo above is [`examples/demo`](https://github.com/jutaru-dev/envsonar/tree/main/examples/demo): a Next.js app, an ASP.NET Core API, a Python worker and a compose file sharing one `.env.example`.
+
+| | a scan that only finds direct reads | envsonar |
+| --- | --- | --- |
+| missing from `.env.example` | `STRIPE_SECRET_KEY`, `REDIS_URL` | `STRIPE_SECRET_KEY`, `WORKER_QUEUE_URL` |
+| documented but "unused" | 8 keys, 7 of them wrong | `LEGACY_FLAG` |
+| why | can't see the zod schema, .NET config, pydantic fields, the SDKs or the postgres image | reads all of them; `REDIS_URL` has a fallback in code, so it's a note, not an error |
+
+Before release it was also run on two private production projects, an ASP.NET Core + Next.js + compose app and a Python bot: zero false alarms between code and `.env.example`, and two real undocumented keys found.
+
+## Quick start
+
+```sh
+npx @jutaru-dev/envsonar            # check the current project
+npx @jutaru-dev/envsonar --fix      # add what's missing to .env.example (creates it if needed)
+npx @jutaru-dev/envsonar --list     # every variable the code reads, and where
+```
+
+Node.js 20 or newer. No install step and no config needed. `--fix` writes each key with an empty value and a comment saying where it's read:
+
+```sh
+# added by envsonar
+# read in apps/web/src/app/api/checkout/route.ts:3
+STRIPE_SECRET_KEY=
+```
+
+## What it checks
+
+| | | |
+| --- | --- | --- |
+| ✗ | `undocumented` | read in code, not in `.env.example` |
+| ✗ | `missing` | in `.env.example`, not set in `.env` and the code needs it (only when `.env` exists) |
+| ! | `unused` | in `.env.example`, but nothing reads it: not your code, not a framework, SDK or image |
+| ! | `defaulted` | read with a fallback (`?? "x"`, `getenv("X", 1)`, `${X:-1}`), not in `.env.example`; hidden unless `--optional` |
+| ! | `empty` · `extra` · `duplicate` | in `.env`: empty value, key not documented, key defined twice |
+| ✗ | `syntax` | a line in either file that isn't `KEY=VALUE` |
+
+Errors fail the run; `--strict` makes warnings fail too. Reports contain key names, files and line numbers only. **Values are never printed**, so the output is safe in public CI logs.
+
+## What it understands
+
+| Stack | Reads it picks up |
+| --- | --- |
+| **JS / TS** | `process.env.X`, `process.env["X"]`, `import.meta.env.X`, `Bun.env`, `Deno.env.get`, `const { X, Y = 1 } = process.env`, `const env = process.env; env.X` |
+| **env schemas** | zod objects passed to `parse(process.env)`, `@t3-oss/env` `createEnv`, envalid `cleanEnv`; `.default()` / `.optional()` count as fallbacks |
+| **SvelteKit · Vite** | `import { X } from "$env/static/private"`, `$env/dynamic`, `%VITE_X%` in `index.html` |
+| **ASP.NET Core** | `config["Jwt:Key"]` → `Jwt__Key`, `GetValue<T>()`, `GetConnectionString("Db")` → `ConnectionStrings__Db`, `GetSection("Smtp")` binds `Smtp__*`; keys with a value in `appsettings*.json` don't need a `.env` entry; names match case-insensitively, as .NET does |
+| **Python** | `os.getenv`, `os.environ[...]`, `.get` / `.setdefault`, aliases such as `env = dict(os.environ)`; **pydantic-settings** fields with `env_prefix` and `alias` |
+| **Go** | `os.Getenv`, `os.LookupEnv`, struct tags `env:"X"` (caarlos0/env) and `envconfig:"X"` |
+| **PHP / Laravel** | `env("X", default)`, `getenv`, `$_ENV`; framework keys Laravel reads from its own config |
+| **Ruby · Rust** | `ENV["X"]`, `ENV.fetch`; `env::var`, `dotenvy::var`, `env!`, `option_env!` |
+| **Prisma** | `env("DATABASE_URL")` in `schema.prisma` and `prisma.config.ts` |
+| **Docker Compose** | `${X}`, `${X:-default}`, `${X:?error}`, nested `${A:-${B}}`, `$X`; `environment:` entries supply the app with values |
+
+### Variables nobody's code names
+
+Some variables are read by a dependency or a container, not by you. envsonar finds the dependency in `package.json`, `pyproject.toml` / `requirements*.txt`, `composer.json`, `*.csproj` or the compose `image:`, and stops calling its variables unused. The run header says what it found: `also read by: Next.js, OpenAI SDK, postgres image`.
+
+Covered now: Next.js, Nuxt, Auth.js, Prisma, OpenAI, Anthropic, Google AI, AWS, Google Cloud / Firebase, Sentry, libpq (`PG*`), Vercel Postgres / KV / Blob, Upstash, dotenvx, Django, Laravel, ASP.NET Core, Docker Compose, and the postgres, mysql, mariadb, mongo, redis, rabbitmq, minio, pgadmin, keycloak, clickhouse, elasticsearch, mssql, grafana, mailpit and n8n images. The whole list is one readable file, [`src/profiles.js`](https://github.com/jutaru-dev/envsonar/blob/main/src/profiles.js); adding a stack is a three-line PR.
+
+### What it doesn't guess
+
+- **Dynamic reads** such as `process.env[name]` or `os.getenv(key)` can't be resolved statically. envsonar lists them with their locations (`1 dynamic read can't be checked: src/config.ts:12`) instead of silently skipping them.
+- It reads source with patterns, not a full parser per language. A read hidden behind your own wrapper (`getConfig("X")`) isn't seen. Add the key to `.env.example`, or skip it with `--ignore-key`.
+- Kubernetes manifests, Terraform and CI workflow files aren't scanned yet.
+
+## In CI
+
+```yaml
+# .github/workflows/env.yml
+name: env
+on: [pull_request]
+jobs:
+  envsonar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npx @jutaru-dev/envsonar
+```
+
+On GitHub Actions the findings also become annotations on the lines that caused them: the `STRIPE_SECRET_KEY` error shows up right on `route.ts:3` in the pull request diff. Elsewhere use `--format github` to force it, or `--json` for your own tooling.
+
+`.env` is usually not in CI, so only the code ↔ `.env.example` checks run there. To check a committed env file too, pass it: `--env .env.ci`.
+
+## Options
+
+| | |
+| --- | --- |
+| `envsonar [dir]` | project to check (default: current directory); for a monorepo, run it per app: `envsonar apps/api` |
+| `--fix` | add undocumented keys to `.env.example`, creating the file if needed |
+| `--optional` | also report (and `--fix`) keys that have a fallback in code |
+| `--list` | print every variable the code reads, bound config sections and dynamic reads |
+| `--example <path>` | default `.env.example` |
+| `--env <path>` | default `.env`; checked only if it exists, unless you pass this flag |
+| `--no-code` | don't scan source, only compare `.env` with `.env.example` |
+| `--ignore <dir>` | skip a directory (repeatable). `node_modules`, build output, virtualenvs, worktrees and plain dirs from `.gitignore` are skipped already |
+| `--ignore-key <KEY>` | skip a key; `PREFIX_*` works (repeatable). OS and CI variables (`PATH`, `CI`, `GITHUB_*`, …) are skipped already |
+| `--strict` | warnings fail the run too |
+| `--json` | machine-readable report |
+| `--format <pretty\|github>` | `github` prints workflow annotations (automatic on GitHub Actions) |
+| `--no-color` | also respects `NO_COLOR` |
+
+The same settings can live in `.envsonarrc.json` or under `"envsonar"` in `package.json`:
+
+```json
+{
+  "envsonar": {
+    "example": "config/.env.example",
+    "ignore": ["legacy"],
+    "ignoreKeys": ["INTERNAL_*"],
+    "optional": true
+  }
+}
+```
+
+**Exit codes:** `0` clean · `1` errors found · `2` bad usage, unreadable file, or no `.env.example` (run `--fix` to create one).
+
+## From code
+
+```js
+import { scanProject, parseEnv, check } from "@jutaru-dev/envsonar";
+import { readFileSync } from "node:fs";
+
+const scan = scanProject(".");
+const findings = check({
+  example: parseEnv(readFileSync(".env.example", "utf8")),
+  exampleFile: ".env.example",
+  scan,
+});
+```
+
+`findings` is an array of `{ severity, code, key, file, line, message }`. `scan.usages` maps every key to the places it's read.
+
+## Alternatives
+
+There are plenty of tools around `.env` files; pick the one that matches the job.
+
+- [dotenv-linter](https://github.com/dotenv-linter/dotenv-linter): style and syntax of `.env` files themselves.
+- [envalid](https://github.com/af/envalid), [@t3-oss/env](https://github.com/t3-oss/t3-env): validate variables at runtime. envsonar reads their schemas, so the two work together.
+- [dotenvx](https://github.com/dotenvx/dotenvx): encrypted `.env` files.
+- [envsleuth](https://pypi.org/project/envsleuth), [dotenv-scan](https://dev.to/flyingsquirrel0419/i-got-tired-of-deploying-broken-configs-so-i-built-dotenv-scan-47lb), [env-check](https://github.com/SemTiOne/env-check): also compare code with `.env.example`. envsleuth has SARIF output.
+
+envsonar's focus is a mixed-stack repository and few false alarms: framework-specific config reads, implicit consumers, and defaults told apart from required keys.
+
+## Development
+
+```sh
+node --test   # the whole suite, no install needed
+```
+
+## License
+
+MIT © Jutaru

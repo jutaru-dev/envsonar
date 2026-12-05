@@ -1,0 +1,80 @@
+// @ts-check
+
+/**
+ * Variables that SDKs, frameworks and container images read on their own, without a line of your code
+ * naming them. A key from this list in .env.example is never reported as unused once the matching
+ * dependency (or compose image) is found.
+ *
+ * markers: `npm:<pkg>`, `py:<pkg>`, `composer:<pkg>`, `nuget:<pkg>`, `image:<name>`, `dotnet`, `compose`;
+ * a trailing `*` matches a prefix.
+ *
+ * @type {{ source: string, markers: string[], keys: string[] }[]}
+ */
+export const PROFILES = [
+  { source: "Next.js", markers: ["npm:next"], keys: ["PORT", "HOSTNAME", "NEXT_TELEMETRY_DISABLED"] },
+  { source: "Nuxt", markers: ["npm:nuxt"], keys: ["NUXT_*", "NITRO_*", "PORT", "HOST"] },
+  { source: "Auth.js", markers: ["npm:next-auth", "npm:@auth/*"], keys: ["NEXTAUTH_*", "AUTH_*"] },
+  { source: "Prisma", markers: ["npm:prisma", "npm:@prisma/client"], keys: ["PRISMA_*"] },
+  {
+    source: "OpenAI SDK",
+    markers: ["npm:openai", "npm:@ai-sdk/openai", "py:openai", "py:langchain-openai", "composer:openai-php/*"],
+    keys: ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"],
+  },
+  {
+    source: "Anthropic SDK",
+    markers: ["npm:@anthropic-ai/sdk", "npm:@ai-sdk/anthropic", "py:anthropic", "py:langchain-anthropic"],
+    keys: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"],
+  },
+  {
+    source: "Google AI SDK",
+    markers: ["npm:@ai-sdk/google", "npm:@google/genai", "py:google-genai"],
+    keys: ["GOOGLE_GENERATIVE_AI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"],
+  },
+  {
+    source: "AWS SDK",
+    markers: ["npm:aws-sdk", "npm:@aws-sdk/*", "py:boto3", "py:botocore", "composer:aws/aws-sdk-php", "nuget:AWSSDK.*"],
+    keys: ["AWS_*"],
+  },
+  {
+    source: "Google Cloud",
+    markers: ["npm:firebase-admin", "npm:@google-cloud/*", "py:google-cloud-*", "py:firebase-admin", "nuget:Google.Cloud.*"],
+    keys: ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "FIREBASE_CONFIG"],
+  },
+  { source: "Sentry", markers: ["npm:@sentry/*", "py:sentry-sdk", "composer:sentry/*", "nuget:Sentry*"], keys: ["SENTRY_*"] },
+  {
+    source: "libpq",
+    markers: ["npm:pg", "npm:postgres", "py:psycopg", "py:psycopg2", "py:psycopg2-binary", "py:asyncpg"],
+    keys: ["PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGSSLMODE", "PGAPPNAME"],
+  },
+  { source: "Vercel Postgres", markers: ["npm:@vercel/postgres"], keys: ["POSTGRES_*"] },
+  { source: "Vercel KV", markers: ["npm:@vercel/kv"], keys: ["KV_*"] },
+  { source: "Vercel Blob", markers: ["npm:@vercel/blob"], keys: ["BLOB_READ_WRITE_TOKEN"] },
+  { source: "Upstash Redis", markers: ["npm:@upstash/redis"], keys: ["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"] },
+  { source: "dotenvx", markers: ["npm:@dotenvx/dotenvx"], keys: ["DOTENV_*"] },
+  { source: "Django", markers: ["py:django"], keys: ["DJANGO_SETTINGS_MODULE"] },
+  {
+    source: "Laravel",
+    markers: ["composer:laravel/framework"],
+    keys: [
+      "APP_*", "LOG_*", "DB_*", "SESSION_*", "BROADCAST_*", "FILESYSTEM_*", "QUEUE_*", "CACHE_*", "MEMCACHED_*",
+      "REDIS_*", "MAIL_*", "PUSHER_*", "VITE_*", "BCRYPT_ROUNDS", "PHP_CLI_SERVER_WORKERS",
+    ],
+  },
+  { source: "ASP.NET Core", markers: ["dotnet"], keys: ["ASPNETCORE_*", "DOTNET_*", "Logging__*", "Kestrel__*", "AllowedHosts", "Serilog__*"] },
+  { source: "Docker Compose", markers: ["compose"], keys: ["COMPOSE_*", "DOCKER_*"] },
+  { source: "postgres image", markers: ["image:postgres", "image:postgis", "image:postgresql"], keys: ["POSTGRES_*", "PGDATA"] },
+  { source: "mysql image", markers: ["image:mysql"], keys: ["MYSQL_*"] },
+  { source: "mariadb image", markers: ["image:mariadb"], keys: ["MARIADB_*", "MYSQL_*"] },
+  { source: "mongo image", markers: ["image:mongo"], keys: ["MONGO_INITDB_*"] },
+  { source: "redis image", markers: ["image:redis", "image:valkey"], keys: ["REDIS_PASSWORD", "REDIS_ARGS"] },
+  { source: "rabbitmq image", markers: ["image:rabbitmq"], keys: ["RABBITMQ_*"] },
+  { source: "minio image", markers: ["image:minio"], keys: ["MINIO_*"] },
+  { source: "pgadmin image", markers: ["image:pgadmin4"], keys: ["PGADMIN_*"] },
+  { source: "keycloak image", markers: ["image:keycloak"], keys: ["KC_*", "KEYCLOAK_*"] },
+  { source: "clickhouse image", markers: ["image:clickhouse-server"], keys: ["CLICKHOUSE_*"] },
+  { source: "elasticsearch image", markers: ["image:elasticsearch"], keys: ["ELASTIC_*", "ES_JAVA_OPTS"] },
+  { source: "mssql image", markers: ["image:mssql-server"], keys: ["MSSQL_*", "ACCEPT_EULA", "SA_PASSWORD"] },
+  { source: "grafana image", markers: ["image:grafana"], keys: ["GF_*"] },
+  { source: "mailpit image", markers: ["image:mailpit"], keys: ["MP_*"] },
+  { source: "n8n image", markers: ["image:n8n"], keys: ["N8N_*"] },
+];
