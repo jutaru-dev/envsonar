@@ -86,6 +86,8 @@ Covered now: Next.js, Nuxt, Auth.js, Prisma, OpenAI, Anthropic, Google AI, AWS, 
 
 ## In CI
 
+As a GitHub Action, no Node setup or install step needed:
+
 ```yaml
 # .github/workflows/env.yml
 name: env
@@ -94,11 +96,17 @@ jobs:
   envsonar:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npx @jutaru-dev/envsonar
+      - uses: actions/checkout@v7
+      - uses: jutaru-dev/envsonar@v0
+        # with:
+        #   path: apps/api        # project directory, default "."
+        #   args: --strict        # any CLI flags
+```
+
+The action exposes `errors` and `warnings` counts as step outputs. Any other CI, or a pinned npm version:
+
+```yaml
+      - run: npx @jutaru-dev/envsonar@0.1.0
 ```
 
 On GitHub Actions the findings also become annotations on the lines that caused them: the `STRIPE_SECRET_KEY` error shows up right on `route.ts:3` in the pull request diff. Elsewhere use `--format github` to force it, or `--json` for your own tooling.

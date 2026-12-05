@@ -1,0 +1,54 @@
+name: envsonar
+description: Fail the PR when code reads an env var that .env.example forgot. Framework-aware, never prints a value.
+author: Jutaru
+
+branding:
+  icon: radio
+  color: blue
+
+inputs:
+  path:
+    description: Project directory to check, relative to the repository root.
+    required: false
+    default: "."
+  args:
+    description: Extra flags, e.g. "--strict --ignore-key INTERNAL_*". See the README for the full list.
+    required: false
+    default: ""
+
+outputs:
+  errors:
+    description: Number of errors found.
+    value: ${{ steps.run.outputs.errors }}
+  warnings:
+    description: Number of warnings found.
+    value: ${{ steps.run.outputs.warnings }}
+
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      env:
+        ENVSONAR_PATH: ${{ inputs.path }}
+        ENVSONAR_ARGS: ${{ inputs.args }}
+        ENVSONAR_BIN: ${{ github.action_path }}/bin/envsonar.js
+      run: |
+        # inputs arrive as env vars, never spliced into the script: no shell injection through `args`
+        major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
+        if [ "$major" -lt 20 ]; then
+          echo "::error title=envsonar::Node.js 20 or newer is required on the runner (found ${major}). Add actions/setup-node before this step."
+          exit 2
+        fi
+        set -f  # split args into words, but don't expand globs like INTERNAL_*
+        report=$(mktemp)
+        set +e
+        node "$ENVSONAR_BIN" "$ENVSONAR_PATH" $ENVSONAR_ARGS --json > "$report"
+        json_status=$?
+        node "$ENVSONAR_BIN" "$ENVSONAR_PATH" $ENVSONAR_ARGS --format github
+        status=$?
+        set -e
+        if [ "$json_status" -le 1 ]; then
+          node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(`errors=${r.errors}\nwarnings=${r.warnings}`)' "$report" >> "$GITHUB_OUTPUT"
+        fi
+        exit "$status"

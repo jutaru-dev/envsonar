@@ -37,3 +37,29 @@ jobs:
           node-version: 22
       - run: npm install --no-save typescript@5.9.3 @types/node@22
       - run: npx tsc -p jsconfig.json
+
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: demo
+        uses: ./
+        continue-on-error: true
+        with:
+          path: examples/demo
+      - id: ignored
+        uses: ./
+        with:
+          path: examples/demo
+          args: --ignore-key STRIPE_* --ignore-key WORKER_*
+      - name: check outcomes
+        env:
+          DEMO_OUTCOME: ${{ steps.demo.outcome }}
+          DEMO_ERRORS: ${{ steps.demo.outputs.errors }}
+          DEMO_WARNINGS: ${{ steps.demo.outputs.warnings }}
+          IGNORED_ERRORS: ${{ steps.ignored.outputs.errors }}
+        run: |
+          test "$DEMO_OUTCOME" = failure
+          test "$DEMO_ERRORS" = 2
+          test "$DEMO_WARNINGS" = 1
+          test "$IGNORED_ERRORS" = 0
