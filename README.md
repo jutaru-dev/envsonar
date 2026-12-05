@@ -62,9 +62,9 @@ Errors fail the run; `--strict` makes warnings fail too. Reports contain key nam
 | Stack | Reads it picks up |
 | --- | --- |
 | **JS / TS** | `process.env.X`, `process.env["X"]`, `import.meta.env.X`, `Bun.env`, `Deno.env.get`, `const { X, Y = 1 } = process.env`, `const env = process.env; env.X` |
-| **env schemas** | zod objects passed to `parse(process.env)`, `@t3-oss/env` `createEnv`, envalid `cleanEnv`; `.default()` / `.optional()` count as fallbacks |
+| **env schemas** | zod objects passed to `parse(process.env)`, `@t3-oss/env` `createEnv`, envalid `cleanEnv`, also when a formatter wraps them over several lines; `.default()` / `.optional()` count as fallbacks, `runtimeEnv` doesn't override them |
 | **SvelteKit · Vite** | `import { X } from "$env/static/private"`, `$env/dynamic`, `%VITE_X%` in `index.html` |
-| **ASP.NET Core** | `config["Jwt:Key"]` → `Jwt__Key`, `GetValue<T>()`, `GetConnectionString("Db")` → `ConnectionStrings__Db`, `GetSection("Smtp")` binds `Smtp__*`; keys with a value in `appsettings*.json` don't need a `.env` entry; names match case-insensitively, as .NET does |
+| **ASP.NET Core** | `config["Jwt:Key"]` → `Jwt__Key`, `GetValue<T>()`, `GetConnectionString("Db")` → `ConnectionStrings__Db`; options classes bound with `Configure<JwtOptions>(GetSection("Jwt"))`, `GetSection("Jwt").Get<T>()` or `BindConfiguration("Jwt")` → one key per property, required unless it has a real default; keys with a value in `appsettings.json` don't need a `.env` entry (`appsettings.Development.json` doesn't count, production won't have it); names match case-insensitively, as .NET does |
 | **Python** | `os.getenv`, `os.environ[...]`, `.get` / `.setdefault`, aliases such as `env = dict(os.environ)`; **pydantic-settings** fields with `env_prefix` and `alias` |
 | **Go** | `os.Getenv`, `os.LookupEnv`, struct tags `env:"X"` (caarlos0/env) and `envconfig:"X"` |
 | **PHP / Laravel** | `env("X", default)`, `getenv`, `$_ENV`; framework keys Laravel reads from its own config |
@@ -81,6 +81,7 @@ Covered now: Next.js, Nuxt, Auth.js, Prisma, OpenAI, Anthropic, Google AI, AWS, 
 ### What it doesn't guess
 
 - **Dynamic reads** such as `process.env[name]` or `os.getenv(key)` can't be resolved statically. envsonar lists them with their locations (`1 dynamic read can't be checked: src/config.ts:12`) instead of silently skipping them.
+- Comments and docstrings are skipped, and so are writes such as `process.env.X = "1"` in a setup file. Tests (`test/`, `__tests__/`, `*.test.ts`, `test_*.py`, `*_test.go`, `*.Tests` projects) aren't scanned: they set and mock variables the app itself doesn't need. `--include-tests` scans them too.
 - It reads source with patterns, not a full parser per language. A read hidden behind your own wrapper (`getConfig("X")`) isn't seen. Add the key to `.env.example`, or skip it with `--ignore-key`.
 - Kubernetes manifests, Terraform and CI workflow files aren't scanned yet.
 
@@ -103,10 +104,10 @@ jobs:
         #   args: --strict        # any CLI flags
 ```
 
-The action exposes `errors` and `warnings` counts as step outputs. Any other CI, or a pinned npm version:
+The action runs the check once and exposes `errors` and `warnings` counts as step outputs. Any other CI, or a pinned npm version:
 
 ```yaml
-      - run: npx @jutaru-dev/envsonar@0.1.0
+      - run: npx @jutaru-dev/envsonar@0.2.0
 ```
 
 On GitHub Actions the findings also become annotations on the lines that caused them: the `STRIPE_SECRET_KEY` error shows up right on `route.ts:3` in the pull request diff. Elsewhere use `--format github` to force it, or `--json` for your own tooling.
@@ -124,7 +125,8 @@ On GitHub Actions the findings also become annotations on the lines that caused 
 | `--example <path>` | default `.env.example` |
 | `--env <path>` | default `.env`; checked only if it exists, unless you pass this flag |
 | `--no-code` | don't scan source, only compare `.env` with `.env.example` |
-| `--ignore <dir>` | skip a directory (repeatable). `node_modules`, build output, virtualenvs, worktrees and plain dirs from `.gitignore` are skipped already |
+| `--ignore <dir>` | skip a directory (repeatable). `node_modules`, build output (`bin`/`obj` next to a `.csproj`), virtualenvs, worktrees and plain dirs from `.gitignore` are skipped already |
+| `--include-tests` | also scan test files and directories |
 | `--ignore-key <KEY>` | skip a key; `PREFIX_*` works (repeatable). OS and CI variables (`PATH`, `CI`, `GITHUB_*`, …) are skipped already |
 | `--strict` | warnings fail the run too |
 | `--json` | machine-readable report |
@@ -139,6 +141,7 @@ The same settings can live in `.envsonarrc.json` or under `"envsonar"` in `packa
     "example": "config/.env.example",
     "ignore": ["legacy"],
     "ignoreKeys": ["INTERNAL_*"],
+    "includeTests": false,
     "optional": true
   }
 }
@@ -160,7 +163,7 @@ const findings = check({
 });
 ```
 
-`findings` is an array of `{ severity, code, key, file, line, message }`. `scan.usages` maps every key to the places it's read.
+`findings` is an array of `{ severity, code, key, file, line, message }`. `scan.usages` maps every key to the places it's read. Type declarations ship with the package.
 
 ## Alternatives
 
@@ -176,7 +179,8 @@ envsonar's focus is a mixed-stack repository and few false alarms: framework-spe
 ## Development
 
 ```sh
-node --test   # the whole suite, no install needed
+node --test                        # the whole suite, no install needed
+npm install && npm run typecheck   # types; npm pack / publish build types/ first
 ```
 
 ## License

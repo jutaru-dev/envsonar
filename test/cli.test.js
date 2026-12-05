@@ -187,3 +187,21 @@ test("the bin works end to end and sets the exit code", () => {
   assert.equal(r.status, 1, r.stderr);
   assert.match(r.stdout, /B\s+used in code/);
 });
+
+test("--include-tests and config includeTests scan test files", () => {
+  const dir = project({ "app.js": "process.env.A", "app.test.js": "process.env.T", ".env.example": "A=\n" });
+  assert.equal(cli([], dir).code, 0);
+  assert.match(cli(["--include-tests"], dir).out, /✗ T\s+used in code/);
+  writeFileSync(join(dir, ".envsonarrc.json"), JSON.stringify({ includeTests: true }));
+  assert.equal(cli([], dir).code, 1);
+});
+
+test("step outputs are written once per check run, not for --list", () => {
+  const dir = project({ "app.js": "process.env.A\nprocess.env.B", ".env.example": "A=\nOLD=\n" });
+  const outputs = [];
+  const r = cli(["--format", "github"], dir, { githubOutput: (s) => outputs.push(s) });
+  assert.equal(r.code, 1);
+  assert.deepEqual(outputs, ["errors=1\nwarnings=1"]);
+  cli(["--list"], dir, { githubOutput: (s) => outputs.push(s) });
+  assert.equal(outputs.length, 1);
+});

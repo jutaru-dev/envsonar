@@ -6,7 +6,7 @@ import { check, fixText } from "./check.js";
 import { parseEnv } from "./parse.js";
 import { scanProject } from "./scan.js";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 
 const HELP = `envsonar ${VERSION} — find env vars your code reads but .env.example forgot. Never prints a value.
 
@@ -33,19 +33,21 @@ Options
   --no-code               skip scanning source files, only compare the env files
   --ignore <dir>          skip a directory (repeatable)
   --ignore-key <KEY>      skip a key; PREFIX_* works too (repeatable)
+  --include-tests         also scan test files and dirs (test/, *.test.ts, test_*.py, …)
   --strict                warnings fail too
   --json                  machine-readable report
   --format <pretty|github>  github prints workflow annotations (auto on GitHub Actions)
   --no-color, -h/--help, -v/--version
 
 Config: an "envsonar" object in package.json or .envsonarrc.json with the same names
-(example, env, ignore, ignoreKeys, strict, optional).
+(example, env, ignore, ignoreKeys, includeTests, strict, optional).
 
 Exit codes: 0 clean · 1 problems found · 2 bad usage or unreadable file`;
 
 /**
- * @typedef {{ out: (s: string) => void, err: (s: string) => void, cwd: string, color: boolean, githubActions?: boolean }} Io
- * @typedef {{ example?: string, env?: string, ignore?: string[], ignoreKeys?: string[], strict?: boolean, optional?: boolean }} Config
+ * @typedef {{ out: (s: string) => void, err: (s: string) => void, cwd: string, color: boolean, githubActions?: boolean, githubOutput?: (s: string) => void }} Io
+ *   githubOutput — appends step outputs (`errors=…`) on GitHub Actions
+ * @typedef {{ example?: string, env?: string, ignore?: string[], ignoreKeys?: string[], includeTests?: boolean, strict?: boolean, optional?: boolean }} Config
  */
 
 /**
@@ -67,6 +69,7 @@ export function run(argv, io) {
         ignore: { type: "string", multiple: true },
         "ignore-key": { type: "string", multiple: true },
         "no-code": { type: "boolean", default: false },
+        "include-tests": { type: "boolean" },
         fix: { type: "boolean", default: false },
         optional: { type: "boolean" },
         list: { type: "boolean", default: false },
@@ -105,6 +108,7 @@ export function run(argv, io) {
     : scanProject(root, {
         ignoreDirs: [...(config.ignore ?? []), ...(opt.ignore ?? [])],
         ignoreKeys: [...(config.ignoreKeys ?? []), ...(opt["ignore-key"] ?? [])],
+        includeTests: opt["include-tests"] ?? config.includeTests ?? false,
       });
 
   if (opt.list) {
@@ -152,6 +156,7 @@ export function run(argv, io) {
   const files = scan ? scan.files : 0;
   const hiddenDefaulted = all.length - findings.length;
   const frameworks = scan ? scan.implicit.map((i) => i.source) : [];
+  io.githubOutput?.(`errors=${errors}\nwarnings=${warnings}`);
 
   if (opt.json) {
     const dynamic = (scan?.dynamic ?? []).map((d) => ({ ...d, file: display(d.file) }));

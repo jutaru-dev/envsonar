@@ -65,7 +65,8 @@ export function parseEnv(text) {
         continue;
       }
       value = collected.slice(0, close);
-      if (quote === '"') value = value.replace(/\\n/g, "\n").replace(/\\(["\\])/g, "$1");
+      // one pass, so `\\n` stays a backslash followed by "n" instead of turning into a newline
+      if (quote === '"') value = value.replace(/\\([nr"\\])/g, (_, c) => (c === "n" ? "\n" : c === "r" ? "\r" : c));
       i = j;
     } else {
       const hash = rest.startsWith("#") ? 0 : rest.search(/\s#/);

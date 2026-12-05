@@ -66,7 +66,7 @@ export function check({ example, exampleFile, env = null, envFile = ".env", scan
       const ci = uses.every((u) => u.ci);
       if (example.entries.has(key) || (ci && exampleLower.has(key.toLowerCase()))) continue;
       const provided = scan.provided.get(key.toLowerCase());
-      if (provided && (ci || provided.key === key)) continue;
+      if (provided?.base && (ci || provided.key === key)) continue;
       const defaulted = uses.every((u) => u.optional);
       findings.push({
         severity: defaulted ? warn : "error",
@@ -88,10 +88,19 @@ export function check({ example, exampleFile, env = null, envFile = ".env", scan
   }
 
   if (env) {
+    // .NET config and pydantic match names case-insensitively, so `Jwt__Key` in code is `JWT__KEY` in the env files
+    /** @type {Map<string, Usage[]>} */
+    const ciUsages = new Map();
+    for (const [key, uses] of scan?.usages ?? []) {
+      if (uses.some((u) => u.ci)) ciUsages.set(key.toLowerCase(), [...(ciUsages.get(key.toLowerCase()) ?? []), ...uses]);
+    }
+    const usesOf = (/** @type {string} */ key) => scan?.usages.get(key) ?? ciUsages.get(key.toLowerCase());
+    const envLower = new Map([...env.entries].map(([k, e]) => [k.toLowerCase(), e]));
+    const lookup = (/** @type {string} */ key) => env.entries.get(key) ?? (ciUsages.has(key.toLowerCase()) ? envLower.get(key.toLowerCase()) : undefined);
     // a key the code reads with a fallback (or not at all) can be left out of .env: that's a warning, not an error
-    const needed = (/** @type {string} */ key) => !scan || Boolean(scan.usages.get(key)?.some((u) => !u.optional));
+    const needed = (/** @type {string} */ key) => !scan || Boolean(usesOf(key)?.some((u) => !u.optional));
     for (const [key, entry] of example.entries) {
-      const actual = env.entries.get(key);
+      const actual = lookup(key);
       if (!actual) {
         const severity = needed(key) ? "error" : warn;
         findings.push({ severity, code: "missing", key, file: exampleFile, line: entry.line, message: `not set in ${envFile}` });
@@ -99,8 +108,10 @@ export function check({ example, exampleFile, env = null, envFile = ".env", scan
         findings.push({ severity: warn, code: "empty", key, file: envFile, line: actual.line, message: "is empty" });
       }
     }
+    const exampleKeysLower = new Set([...example.entries.keys()].map((k) => k.toLowerCase()));
     for (const [key, entry] of env.entries) {
-      if (!example.entries.has(key)) {
+      const lower = key.toLowerCase();
+      if (!example.entries.has(key) && !(ciUsages.has(lower) && exampleKeysLower.has(lower))) {
         findings.push({ severity: warn, code: "extra", key, file: envFile, line: entry.line, message: `not documented in ${exampleFile}` });
       }
     }

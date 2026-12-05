@@ -52,3 +52,8 @@ test("duplicates are listed with every line, the last value wins", () => {
   assert.deepEqual(parsed.duplicates, [{ key: "A", lines: [1, 3] }]);
   assert.equal(parsed.entries.get("A")?.value, "3");
 });
+
+test("escaped backslash before n is not a newline", () => {
+  assert.equal(parseEnv('DIR="C:\\new"').entries.get("DIR")?.value, "C:\new");
+  assert.equal(parseEnv('MSG="a\nb"').entries.get("MSG")?.value, "a\nb");
+});

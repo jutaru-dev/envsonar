@@ -37,6 +37,7 @@ jobs:
           node-version: 22
       - run: npm install --no-save typescript@5.9.3 @types/node@22
       - run: npx tsc -p jsconfig.json
+      - run: npx tsc -p tsconfig.types.json && test -s types/index.d.ts
 
   action:
     runs-on: ubuntu-latest
