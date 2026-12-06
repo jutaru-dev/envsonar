@@ -4,3 +4,4 @@ node_modules/
 .env.*
 !.env.example
 types/
+package-lock.json
