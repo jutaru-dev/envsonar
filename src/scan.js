@@ -661,7 +661,11 @@ export const DEFAULT_IGNORE_DIRS = [
 export const DEFAULT_IGNORE_KEYS = [
   "NODE_ENV", "CI", "HOME", "PATH", "PWD", "USER", "USERNAME", "SHELL", "TERM", "TZ", "LANG", "HOSTNAME",
   "TMPDIR", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "MODE", "DEV", "PROD", "SSR", "BASE_URL",
-  "__*", "NEXT_RUNTIME", "NEXT_PHASE", "npm_*", "ASPNETCORE_ENVIRONMENT", "DOTNET_ENVIRONMENT", "LC_*", "PYTHON*",
+  "__*", "NEXT_RUNTIME", "NEXT_PHASE", "npm_*", "ASPNETCORE_ENVIRONMENT", "DOTNET_ENVIRONMENT", "LC_*",
+  // the interpreter's own; your PYTHON_BIN or PYTHON_SANDBOX_URL are checked
+  "PYTHONPATH", "PYTHONHOME", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "PYTHONIOENCODING", "PYTHONUTF8",
+  "PYTHONHASHSEED", "PYTHONWARNINGS", "PYTHONSTARTUP", "PYTHONOPTIMIZE", "PYTHONBREAKPOINT", "PYTHONFAULTHANDLER",
+  "PYTHONPYCACHEPREFIX", "PYTHONNOUSERSITE", "PYTHONUSERBASE", "PYTHONSAFEPATH", "PYTHONDEVMODE", "PYTHONTRACEMALLOC",
   "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
   "CARGO_*", "VITEST", "VITEST_*", "JEST_WORKER_ID",
   // telemetry opt-outs read by libraries (consoledonottrack.com, Scarf, Chroma)
@@ -723,6 +727,8 @@ function applyPatterns(text, patterns, sink, skip) {
 
 const MENTION = /(['"`])([A-Z][A-Z0-9]*_[A-Z0-9_]+)\1/g;
 const LARAVEL_CONFIG = /(?:^|\/)config\/(?:[\w-]+\/)*[\w-]+\.php$/i;
+/** keys of Laravel's and PHP packages' own config files (framework, Scout, Cashier, Sentry…): drivers nobody uses read them with no default */
+const LARAVEL_KEYS = keyMatcher(PROFILES.filter((p) => p.markers.some((m) => m.startsWith("composer:"))).flatMap((p) => p.keys));
 
 /**
  * Everything envsonar learns from one file.
@@ -779,11 +785,12 @@ export function extractFile(text, file) {
   }
   // a key defined by an env schema (zod, envalid, t3-env) takes its optionality from the schema alone
   const fromSchema = new Set([...found.values()].filter((f) => f.schema).map((f) => f.key));
-  // Laravel reads the environment only in config/*.php, and `env('X')` there yields null when X is unset: config decides
+  // Stock config/*.php of Laravel and its packages reads every driver's keys with no default (`env('POSTMARK_TOKEN')`): optional.
+  // Your own `env('STRIPE_SECRET_KEY')` there, without a default, stays required.
   const laravelConfig = LARAVEL_CONFIG.test(file.split(sep).join("/"));
   const result = [...found.values()]
     .filter((f) => f.schema || !fromSchema.has(f.key))
-    .map(({ key, line, optional, ci }) => ({ key, line, ...(optional || laravelConfig ? { optional: true } : {}), ...(ci ? { ci } : {}) }))
+    .map(({ key, line, optional, ci }) => ({ key, line, ...(optional || (laravelConfig && LARAVEL_KEYS(key)) ? { optional: true } : {}), ...(ci ? { ci } : {}) }))
     .sort((a, b) => a.line - b.line);
   return { found: result, sections, dynamic, provided, markers, bindings, optionClasses, wrappers: wrapperDefs, calls, mentions };
 }

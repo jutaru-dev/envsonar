@@ -98,8 +98,11 @@ test("defaults: ??, ||, Python and PHP second argument, compose :-", () => {
   assert.deepEqual(opt("process.env.A ?? 1; process.env.B || 2; f(process.env.C, process.env.D)", "a.js"), ["A?", "B?", "C", "D"]);
   assert.deepEqual(opt('os.getenv("A", "x")\nos.getenv("B")\nos.getenv("C") or "y"', "a.py"), ["A?", "B", "C?"]);
   assert.deepEqual(opt("env('A', 'x'); env('B');", "app/helpers.php"), ["A?", "B"]);
-  // Laravel config files: env('X') without a default is null, so every read there is optional
-  assert.deepEqual(opt("env('A', 'x'); env('B');", "config/database.php"), ["A?", "B?"]);
+  // Laravel's stock config reads every driver's keys with no default: those are optional; the app's own keys are not
+  assert.deepEqual(
+    opt("env('A', 'x'); env('POSTMARK_TOKEN'); env('REVERB_APP_ID'); env('STRIPE_SECRET_KEY');", "config/services.php"),
+    ["A?", "POSTMARK_TOKEN?", "REVERB_APP_ID?", "STRIPE_SECRET_KEY"],
+  );
   assert.deepEqual(opt("x: ${A:-1}\ny: ${B}\nz: ${C:?err}\nw: $D", "compose.yaml"), ["A?", "B", "C", "D"]);
 });
 
@@ -441,4 +444,14 @@ test("monorepo: a shared package only excuses unused keys, it never adds undocum
   const scan = scanProject(join(dir, "apps/api"));
   const got = check({ example: parseEnv("API_PORT=\nSTRIPE_SECRET=\n"), exampleFile: ".env.example", scan }).map((f) => `${f.code} ${f.key}`);
   assert.deepEqual(got, []);
+});
+
+test("a commented-out key documents a .NET key whatever its case", () => {
+  const files = { "App.csproj": "<Project Sdk=\"Microsoft.NET.Sdk.Web\"></Project>", "Program.cs": 'var k = config["Jwt:Key"];' };
+  assert.deepEqual(findings(files, "# JWT__KEY=dev\n"), []);
+});
+
+test("only the interpreter's own PYTHON variables are ignored", () => {
+  const files = { "app.py": 'os.environ["PYTHONUNBUFFERED"]\nos.environ["PYTHON_SANDBOX_URL"]' };
+  assert.deepEqual(findings(files, ""), ["undocumented PYTHON_SANDBOX_URL"]);
 });

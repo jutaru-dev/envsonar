@@ -61,7 +61,8 @@ export function check({ example, exampleFile, env = null, envFile = ".env", scan
   }
 
   if (scan) {
-    const exampleLower = new Set([...example.entries.keys()].map((k) => k.toLowerCase()));
+    // commented-out `# JWT__KEY=dev` documents `Jwt__Key` too: .NET and pydantic match names case-insensitively
+    const exampleLower = new Set([...example.entries.keys(), ...(example.commented?.keys() ?? [])].map((k) => k.toLowerCase()));
     for (const [key, uses] of [...scan.usages].sort(([a], [b]) => a.localeCompare(b))) {
       const ci = uses.every((u) => u.ci);
       if (example.entries.has(key) || (ci && exampleLower.has(key.toLowerCase())) || example.commented?.has(key)) continue;
