@@ -67,10 +67,11 @@ const byExt = (...exts) => (/** @type {string} */ file) => exts.includes(extname
 /** @param {RegExp} pattern */
 const byName = (pattern) => (/** @type {string} */ file) => pattern.test(basename(file));
 
-/** a fallback right after a call: `getenv("X", 1)`, `GetEnvironmentVariable("X") ?? "a"`, `env::var("X").unwrap_or(..)`, `ENV.fetch("X") { }` */
-const CALL_DEFAULT = /^\s*(?:,\s*[^\s)]|\)\s*(?:\?\?|\|\||or\b|\.unwrap_or|\.or\b|\{))/;
-/** a fallback after a property read: `process.env.X ?? "a"`, `ENV["X"] || "a"` */
-const MEMBER_DEFAULT = /^\s*(?:\?\?|\|\|)/;
+/** a fallback right after a call: `getenv("X", 1)`, `GetEnvironmentVariable("X") ?? "a"`, `env::var("X").unwrap_or(..)`, `ENV.fetch("X") { }`,
+ * PHP and Kotlin `env('X') ?: 'a'` */
+const CALL_DEFAULT = /^\s*(?:,\s*[^\s)]|\)\s*(?:\?\?|\?:|\|\||or\b|\.unwrap_or|\.or\b|\{))/;
+/** a fallback after a property read: `process.env.X ?? "a"`, `ENV["X"] || "a"`, `$_ENV['X'] ?: 'a'` */
+const MEMBER_DEFAULT = /^\s*(?:\?\?|\?:|\|\|)/;
 /** a write, not a read: `process.env.X = "1"`, `os.environ["X"] += ...`, `process.env.X ??= ...` */
 const ASSIGNMENT = /^\s*(?:=(?![=>])|[-+*%&|^]=|\/=|\?\?=|\|\|=|&&=|\+\+|--)/;
 /** `delete process.env.X`, `del os.environ["X"]` */
@@ -306,7 +307,7 @@ function envClasses(text, sink) {
 }
 
 /** `)` then `?? x` / `|| x` / `or x`: the value read just before has a fallback */
-const FALLBACK_AFTER = /^[^\n)]*\)\s*(?:\?\.\w+\(\)\s*)?(?:\?\?|\|\||or\b)/;
+const FALLBACK_AFTER = /^[^\n)]*\)\s*(?:\?\.\w+\(\)\s*)?(?:\?\?|\?:|\|\||or\b)/;
 const JS_KEYWORDS = new Set(["if", "for", "while", "switch", "catch", "function", "return", "typeof", "new", "await", "super", "constructor"]);
 
 /**

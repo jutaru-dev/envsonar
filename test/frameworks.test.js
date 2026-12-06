@@ -114,7 +114,8 @@ test("defaults: ??, ||, Python and PHP second argument, compose :-", () => {
   assert.deepEqual(opt("process.env.A ?? 1; process.env.B || 2; f(process.env.C, process.env.D)", "a.js"), ["A?", "B?", "C", "D"]);
   assert.deepEqual(opt('os.getenv("A", "x")\nos.getenv("B")\nos.getenv("C") or "y"', "a.py"), ["A?", "B", "C?"]);
   assert.deepEqual(opt("env('A', 'x'); env('B');", "app/helpers.php"), ["A?", "B"]);
-  // Laravel's stock config reads every driver's keys with no default: those are optional; the app's own keys are not
+  // PHP's `?:` falls back on an unset and an empty value alike
+  assert.deepEqual(opt("env('A') ?: env('B'); $_ENV['C'] ?: 'x'; $_ENV['D'];", "app/helpers.php"), ["A?", "B", "C?", "D"]);  // Laravel's stock config reads every driver's keys with no default: those are optional; the app's own keys are not
   assert.deepEqual(
     opt("env('A', 'x'); env('POSTMARK_TOKEN'); env('REVERB_APP_ID'); env('STRIPE_SECRET_KEY');", "config/services.php"),
     ["A?", "POSTMARK_TOKEN?", "REVERB_APP_ID?", "STRIPE_SECRET_KEY"],
@@ -149,6 +150,16 @@ test("compose: environment entries satisfy the app, images and SDKs consume thei
   assert.deepEqual(findings(files, example), ["unused LEFTOVER"]);
   const scan = scanProject(tree(files));
   assert.deepEqual(scan.implicit.map((i) => i.source), ["OpenAI SDK", "AWS SDK", "ASP.NET Core", "Docker Compose", "postgres image"]);
+});
+
+test("Clerk: keys its SDK reads on its own are not unused; other keys still are", () => {
+  const files = {
+    "package.json": JSON.stringify({ dependencies: { "@clerk/nextjs": "^7", next: "16" } }),
+    "src/app/layout.tsx": "import { ClerkProvider } from '@clerk/nextjs';",
+  };
+  const example = "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=\nCLERK_SECRET_KEY=\nNEXT_PUBLIC_CLERK_SIGN_IN_URL=\nLEFTOVER=\n";
+  assert.deepEqual(findings(files, example), ["unused LEFTOVER"]);
+  assert.deepEqual(findings({ "package.json": JSON.stringify({ dependencies: { next: "16" } }) }, "CLERK_SECRET_KEY=\n"), ["unused CLERK_SECRET_KEY"]);
 });
 
 test("Laravel: framework config keys are not reported as unused", () => {

@@ -16,6 +16,12 @@ export const PROFILES = [
   { source: "Auth.js", markers: ["npm:next-auth", "npm:@auth/*"], keys: ["NEXTAUTH_*", "AUTH_*"] },
   { source: "Prisma", markers: ["npm:prisma", "npm:@prisma/client"], keys: ["PRISMA_*"] },
   {
+    // clerk.com/docs/guides/development/clerk-environment-variables: keys and sign-in URLs, per framework prefix
+    source: "Clerk",
+    markers: ["npm:@clerk/*"],
+    keys: ["CLERK_*", "NEXT_PUBLIC_CLERK_*", "PUBLIC_CLERK_*", "EXPO_PUBLIC_CLERK_*", "NUXT_PUBLIC_CLERK_*", "VITE_CLERK_*"],
+  },
+  {
     source: "OpenAI SDK",
     markers: ["npm:openai", "npm:@ai-sdk/openai", "py:openai", "py:langchain-openai", "composer:openai-php/*"],
     keys: ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"],
