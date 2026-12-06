@@ -475,6 +475,12 @@ test("commented-out keys: only UPPER_SNAKE assignments count, and only in the ex
   assert.deepEqual(got, []);
 });
 
+test("a key set in .env and commented out in the example is not extra (Laravel's # DB_HOST=127.0.0.1)", () => {
+  const example = parseEnv("DB_CONNECTION=sqlite\n# DB_HOST=127.0.0.1\n# DB_PORT=3306\n");
+  const env = parseEnv("DB_CONNECTION=mysql\nDB_HOST=db\nDB_PORT=3306\nANILIBRIA_URL=x\n");
+  assert.deepEqual(check({ example, exampleFile: ".env.example", env }).map((f) => `${f.code} ${f.key}`), ["extra ANILIBRIA_URL"]);
+});
+
 test("monorepo: keys read by workspace packages the app depends on are used", () => {
   const dir = tree({
     "package.json": JSON.stringify({ private: true, workspaces: ["apps/*", "packages/*"] }),

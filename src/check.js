@@ -109,10 +109,12 @@ export function check({ example, exampleFile, env = null, envFile = ".env", scan
         findings.push({ severity: warn, code: "empty", key, file: envFile, line: actual.line, message: "is empty" });
       }
     }
-    const exampleKeysLower = new Set([...example.entries.keys()].map((k) => k.toLowerCase()));
+    // a commented-out `# DB_HOST=127.0.0.1` documents DB_HOST too (Laravel's stock .env.example), so setting it isn't extra
+    const documented = (/** @type {string} */ key) => example.entries.has(key) || Boolean(example.commented?.has(key));
+    const exampleKeysLower = new Set([...example.entries.keys(), ...(example.commented?.keys() ?? [])].map((k) => k.toLowerCase()));
     for (const [key, entry] of env.entries) {
       const lower = key.toLowerCase();
-      if (!example.entries.has(key) && !(ciUsages.has(lower) && exampleKeysLower.has(lower))) {
+      if (!documented(key) && !(ciUsages.has(lower) && exampleKeysLower.has(lower))) {
         findings.push({ severity: warn, code: "extra", key, file: envFile, line: entry.line, message: `not documented in ${exampleFile}` });
       }
     }
