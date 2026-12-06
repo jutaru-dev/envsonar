@@ -110,7 +110,7 @@ jobs:
 The action runs the check once and exposes `errors` and `warnings` counts as step outputs. Any other CI, or a pinned npm version:
 
 ```yaml
-      - run: npx @jutaru-dev/envsonar@0.3.3
+      - run: npx @jutaru-dev/envsonar@0.3.4
 ```
 
 On GitHub Actions the findings also become annotations on the lines that caused them: the `STRIPE_SECRET_KEY` error shows up right on `route.ts:3` in the pull request diff. Elsewhere use `--format github` to force it, or `--json` for your own tooling.
