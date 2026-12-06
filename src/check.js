@@ -144,7 +144,8 @@ function consumedBy(scan) {
 
 /**
  * Text to append to .env.example so every given key gets an empty entry,
- * each with a comment pointing at where the code reads it.
+ * each with a comment pointing at where the code reads it. A key with a default in code is written commented out,
+ * `# PORT=`: copied to .env as `PORT=`, the empty string would override `?? 3000` or `os.getenv("PORT", "3000")`.
  *
  * @param {Finding[]} findings `undocumented` (and, if wanted, `defaulted`) findings
  * @param {boolean} fileIsEmpty
@@ -155,6 +156,9 @@ export function fixText(findings, fileIsEmpty) {
   const lines = fileIsEmpty ? [] : [""];
   lines.push("# added by envsonar");
   // the hint goes on its own line: Docker's env_file and some loaders treat inline `#` as part of the value
-  for (const f of add) lines.push(`# read in ${f.file}:${f.line}${f.code === "defaulted" ? " (has a default)" : ""}`, `${f.key}=`);
+  for (const f of add) {
+    const defaulted = f.code === "defaulted";
+    lines.push(`# read in ${f.file}:${f.line}${defaulted ? " (has a default)" : ""}`, `${defaulted ? "# " : ""}${f.key}=`);
+  }
   return lines.join("\n") + "\n";
 }

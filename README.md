@@ -123,7 +123,7 @@ On GitHub Actions the findings also become annotations on the lines that caused 
 | --- | --- |
 | `envsonar [dir]` | project to check (default: current directory); for a monorepo, run it per app: `envsonar apps/api` |
 | `--fix` | add undocumented keys to `.env.example`, creating the file if needed |
-| `--optional` | also report (and `--fix`) keys that have a fallback in code |
+| `--optional` | also report (and `--fix`) keys that have a fallback in code; `--fix` writes them commented out, `# PORT=`, since an empty `PORT=` copied to `.env` would override `?? 3000` or `os.getenv("PORT", "3000")` |
 | `--list` | print every variable the code reads, bound config sections and dynamic reads |
 | `--example <path>` | default `.env.example` |
 | `--env <path>` | default `.env`; checked only if it exists, unless you pass this flag |

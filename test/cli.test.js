@@ -70,6 +70,14 @@ test("--fix appends undocumented keys with where they are read, then passes", ()
   assert.match(cli(["--fix"], dir).out, /already documents every key/);
 });
 
+test("--fix --optional writes keys with a default commented out, so an empty value can't override the default", () => {
+  const dir = project({ "a.js": "process.env.A\nprocess.env.PORT ?? 3000", ".env.example": "" });
+  assert.equal(cli(["--fix", "--optional"], dir).code, 0);
+  assert.equal(readFileSync(join(dir, ".env.example"), "utf8"), "# added by envsonar\n# read in a.js:1\nA=\n# read in a.js:2 (has a default)\n# PORT=\n");
+  assert.equal(cli(["--optional"], dir).code, 0, "the commented-out key documents it");
+  assert.match(cli(["--fix", "--optional"], dir).out, /already documents every key/);
+});
+
 test("--fix creates .env.example when there is none", () => {
   const dir = project({ "a.js": "process.env.B\nprocess.env.A" });
   assert.equal(cli([], dir).code, 2);
@@ -169,7 +177,7 @@ test("keys with a default in code are hidden until --optional", () => {
   assert.equal(all.code, 0, "defaulted keys are warnings");
   assert.match(all.out, /! PORT\s+has a default in code/);
   cli(["--fix", "--optional"], dir);
-  assert.match(readFileSync(join(dir, ".env.example"), "utf8"), /# read in a\.js:2 \(has a default\)\nPORT=/);
+  assert.match(readFileSync(join(dir, ".env.example"), "utf8"), /# read in a\.js:2 \(has a default\)\n# PORT=\n/);
 });
 
 test("dynamic reads are listed, not guessed", () => {
