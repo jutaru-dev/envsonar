@@ -84,6 +84,22 @@ test("Python reads through an alias of os.environ", () => {
   assert.deepEqual(r.dynamic.map((d) => d.expr), ["getenv(name)"]);
 });
 
+test("Python: a read guarded by a presence check of the same key in `x if cond else y` is optional", () => {
+  const src = [
+    "env = os.environ",
+    'expires = date.fromisoformat(env["EXPIRES"]) if env.get("EXPIRES") else None',
+    'b = os.environ["B"] if "B" in os.environ else None',
+    'c = None if "C" not in os.environ else os.environ["C"]',
+    'd = os.environ["D"] if os.getenv("OTHER") else None',
+    'e = os.environ["E"]',
+  ].join("\n");
+  assert.deepEqual(
+    extractKeys(src, "config.py").map((f) => `${f.key}${f.optional ? "?" : ""}`),
+    // OTHER is only tested for presence, so it's optional too; the check doesn't guard D
+    ["EXPIRES?", "B?", "C?", "OTHER?", "D", "E"],
+  );
+});
+
 test("JS: aliases, envalid, zod and t3-env schemas, SvelteKit $env", () => {
   assert.deepEqual(keys("const env = process.env;\nenv.API_URL; env['TOKEN']; env.hasOwnProperty('x')", "a.ts").sort(), ["API_URL", "TOKEN"]);
   assert.deepEqual(keys("cleanEnv(process.env, {\n  PORT: port({ default: 3000 }),\n  DB_URL: url(),\n})", "env.ts"), ["PORT", "DB_URL"]);

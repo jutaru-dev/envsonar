@@ -758,6 +758,28 @@ const LARAVEL_CONFIG = /(?:^|\/)config\/(?:[\w-]+\/)*[\w-]+\.php$/i;
 /** keys of Laravel's and PHP packages' own config files (framework, Scout, Cashier, Sentry…): drivers nobody uses read them with no default */
 const LARAVEL_KEYS = keyMatcher(PROFILES.filter((p) => p.markers.some((m) => m.startsWith("composer:"))).flatMap((p) => p.keys));
 
+const PY_CONDITIONAL = /\bif\b(.*?)\belse\b/g;
+const PY_PRESENCE = /(?:\b(?:get|getenv)\(\s*(['"])([A-Za-z_]\w*)\1\s*\)|(['"])([A-Za-z_]\w*)\3\s+(?:not\s+)?in\b)/g;
+
+/**
+ * Python conditional expressions that test the key before reading it, one line each:
+ * `env["EXPIRES"] if env.get("EXPIRES") else None`, `os.environ["X"] if "X" in os.environ else None`.
+ * Without the key the code takes the `else` branch, so the key is optional.
+ *
+ * @param {string} code
+ * @returns {string[]} `KEY:line`
+ */
+function pyGuarded(code) {
+  /** @type {string[]} */
+  const ids = [];
+  code.split("\n").forEach((text, i) => {
+    for (const cond of text.matchAll(PY_CONDITIONAL)) {
+      for (const p of cond[1].matchAll(PY_PRESENCE)) ids.push(`${p[2] ?? p[4]}:${i + 1}`);
+    }
+  });
+  return ids;
+}
+
 /**
  * Everything envsonar learns from one file.
  *
@@ -785,6 +807,8 @@ export function extractFile(text, file) {
   const calls = [];
   /** @type {Set<string>} */
   const mentions = new Set();
+  /** @type {Set<string>} `KEY:line` reads guarded by a presence check of the same key */
+  const guarded = new Set();
   const langs = LANGUAGES.filter((l) => l.test(file));
   if (langs.length) {
     /** @type {Sink} */
@@ -808,6 +832,7 @@ export function extractFile(text, file) {
       const code = lang.comments ? stripComments(text, lang.comments) : text;
       applyPatterns(code, lang.patterns, sink);
       lang.extra?.(code, sink, file);
+      if (lang.name === "Python") for (const id of pyGuarded(code)) guarded.add(id);
       if (lang.name !== "Docker Compose") for (const m of code.matchAll(MENTION)) mentions.add(m[2]);
     }
   }
@@ -818,7 +843,12 @@ export function extractFile(text, file) {
   const laravelConfig = LARAVEL_CONFIG.test(file.split(sep).join("/"));
   const result = [...found.values()]
     .filter((f) => f.schema || !fromSchema.has(f.key))
-    .map(({ key, line, optional, ci }) => ({ key, line, ...(optional || (laravelConfig && LARAVEL_KEYS(key)) ? { optional: true } : {}), ...(ci ? { ci } : {}) }))
+    .map(({ key, line, optional, ci }) => ({
+      key,
+      line,
+      ...(optional || guarded.has(`${key}:${line}`) || (laravelConfig && LARAVEL_KEYS(key)) ? { optional: true } : {}),
+      ...(ci ? { ci } : {}),
+    }))
     .sort((a, b) => a.line - b.line);
   return { found: result, sections, dynamic, provided, markers, bindings, optionClasses, wrappers: wrapperDefs, calls, mentions, schemaKeys: [...fromSchema] };
 }
