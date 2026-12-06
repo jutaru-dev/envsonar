@@ -6,7 +6,7 @@ import { check, fixText } from "./check.js";
 import { parseEnv } from "./parse.js";
 import { scanProject } from "./scan.js";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.2.1";
 
 const HELP = `envsonar ${VERSION} — find env vars your code reads but .env.example forgot. Never prints a value.
 
@@ -101,7 +101,13 @@ export function run(argv, io) {
   const strict = opt.strict ?? config.strict ?? false;
   const showDefaulted = opt.optional ?? config.optional ?? false;
   const paint = painter(io.color && !opt["no-color"] && !opt.json);
-  const display = (/** @type {string} */ p) => relative(io.cwd, resolve(root, p)).split(sep).join("/") || p;
+  // relative to where envsonar runs, so annotations land; a file outside that dir gets its absolute path instead of ../../..
+  const display = (/** @type {string} */ p) => {
+    const full = resolve(root, p);
+    const rel = relative(io.cwd, full);
+    const shown = rel === ".." || rel.startsWith(`..${sep}`) ? full : rel;
+    return shown.split(sep).join("/") || p;
+  };
 
   const scan = opt["no-code"]
     ? null

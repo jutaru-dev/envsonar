@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { run } from "../src/cli.js";
@@ -204,4 +204,13 @@ test("step outputs are written once per check run, not for --list", () => {
   assert.deepEqual(outputs, ["errors=1\nwarnings=1"]);
   cli(["--list"], dir, { githubOutput: (s) => outputs.push(s) });
   assert.equal(outputs.length, 1);
+});
+
+test("a project outside the current dir is reported with absolute paths, not ../../..", () => {
+  const dir = project({ "a.js": "process.env.NEW", ".env.example": "" });
+  const elsewhere = project({});
+  const r = cli([dir, "--no-color"], elsewhere);
+  const abs = join(dir, "a.js").split(sep).join("/");
+  assert.ok(r.out.includes(`${abs}:1`), r.out);
+  assert.ok(!r.out.includes("../"), r.out);
 });
