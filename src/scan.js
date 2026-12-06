@@ -715,9 +715,11 @@ export const DEFAULT_IGNORE_KEYS = [
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
 /** Test code sets and mocks variables; it isn't what the app needs at runtime. `--include-tests` scans it anyway. */
-export const TEST_DIRS = ["test", "tests", "__tests__", "__mocks__", "spec", "specs", "e2e", "cypress"];
+export const TEST_DIRS = ["test", "tests", "__tests__", "__mocks__", "spec", "specs", "e2e", "cypress", ".storybook"];
 const TEST_PROJECT = /\.Tests?$/; // .NET test projects: Api.Tests
-const TEST_FILE = /(?:\.(?:test|spec)\.[^.]+$|_test\.(?:go|py)$|^test_.*\.py$|^conftest\.py$|Tests?\.cs$)/;
+// test runner and synthetic-monitoring configs read E2E_BASE_URL, SLOWMO, CI…; next/drizzle/prisma configs are the app's own
+const TEST_FILE =
+  /(?:\.(?:test|spec)\.[^.]+$|_test\.(?:go|py)$|^test_.*\.py$|^conftest\.py$|Tests?\.cs$|^(?:playwright|vitest|jest|cypress|checkly)\.config\.[cm]?[jt]s$)/;
 /** .NET build output; skipped only next to a project file, so a Node or Go `bin/` is still read */
 const NET_OUTPUT = new Set(["bin", "obj"]);
 const NET_PROJECT = /\.(?:cs|fs|vb)proj$/i;
@@ -904,8 +906,25 @@ export function scanProject(root, options = {}) {
     map.set(key, list);
   };
 
-  /** @param {string} dir @param {boolean} inTests test code: read only to learn which keys it uses */
-  const walk = (dir, inTests) => {
+  /**
+   * A separate checkout inside the tree is not this project: inside a repo, any child with `.git` (a worktree such as
+   * `.codex-worktrees/x`, a submodule, a nested clone); in a plain folder holding several repos, only worktrees
+   * (`.git` is a file), so the repos themselves are still read.
+   *
+   * @param {string} dir @param {boolean} inRepo
+   */
+  const otherCheckout = (dir, inRepo) => {
+    const git = join(dir, ".git");
+    if (!existsSync(git)) return false;
+    return inRepo || statSync(git).isFile();
+  };
+
+  /**
+   * @param {string} dir
+   * @param {boolean} inTests test code: read only to learn which keys it uses
+   * @param {boolean} inRepo `dir` is inside a git checkout
+   */
+  const walk = (dir, inTests, inRepo) => {
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -917,7 +936,8 @@ export function scanProject(root, options = {}) {
       const full = join(dir, entry.name);
       const rel = relative(root, full).split(sep).join("/");
       if (entry.isDirectory()) {
-        if (!skipDir(entry.name, rel, netProject) && !existsSync(join(full, "pyvenv.cfg"))) walk(full, inTests || testDir(entry.name));
+        if (skipDir(entry.name, rel, netProject) || existsSync(join(full, "pyvenv.cfg")) || otherCheckout(full, inRepo)) continue;
+        walk(full, inTests || testDir(entry.name), inRepo || existsSync(join(full, ".git")));
         continue;
       }
       if (!entry.isFile()) continue;
@@ -945,7 +965,7 @@ export function scanProject(root, options = {}) {
       for (const c of r.calls) calls.push({ ...c, file: rel, test: false });
     }
   };
-  walk(root, false);
+  walk(root, false, insideRepo(root));
 
   // env helpers: a function reading the variable its first argument names, directly or through another helper
   const helpers = new Set(wrapperDefs.filter((w) => w.direct).map((w) => w.name));
@@ -1171,6 +1191,18 @@ function pythonDeps(text) {
   for (const m of text.matchAll(/^[ \t]*([A-Za-z0-9][A-Za-z0-9._-]*)/gm)) names.add(m[1]);
   for (const m of text.matchAll(/["']([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(?:[<>=!~;@][^"']*)?["']/g)) names.add(m[1]);
   return [...names].map((n) => n.toLowerCase().replace(/[._]/g, "-"));
+}
+
+/**
+ * Is `dir` inside a git checkout: does it or a folder above it hold `.git`?
+ *
+ * @param {string} dir
+ */
+function insideRepo(dir) {
+  for (let d = resolve(dir); ; d = dirname(d)) {
+    if (existsSync(join(d, ".git"))) return true;
+    if (d === dirname(d)) return false;
+  }
 }
 
 /**

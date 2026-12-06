@@ -179,6 +179,49 @@ test("a key missing from .env is an error only when code needs it", () => {
   assert.deepEqual(missing, ["error REQUIRED", "warning TUNING", "warning COMPOSE_ONLY"]);
 });
 
+test("other checkouts inside a repo are skipped: worktrees, submodules, nested clones", () => {
+  const dir = tree({
+    ".git/HEAD": "ref: refs/heads/main\n",
+    "a.js": "process.env.A",
+    ".codex-worktrees/x/.git": "gitdir: /repo/.git/worktrees/x\n",
+    ".codex-worktrees/x/a.js": "process.env.WORKTREE",
+    "vendor-lib/.git": "gitdir: ../.git/modules/vendor-lib\n",
+    "vendor-lib/a.js": "process.env.SUBMODULE",
+    "clone/.git/HEAD": "ref: refs/heads/main\n",
+    "clone/a.js": "process.env.CLONE",
+  });
+  assert.deepEqual([...scanProject(dir).usages.keys()], ["A"]);
+  // run from inside a worktree, its own files are read
+  assert.deepEqual([...scanProject(join(dir, ".codex-worktrees/x")).usages.keys()], ["WORKTREE"]);
+});
+
+test("a plain folder of several repos: the repos are read, their worktrees are not", () => {
+  const dir = tree({
+    "infra/compose.yaml": "services:\n  api:\n    environment:\n      DB: ${DB_URL}\n",
+    "api/.git/HEAD": "ref: refs/heads/main\n",
+    "api/a.js": "process.env.API_KEY",
+    "api/.codex-worktrees/x/.git": "gitdir: /api/.git/worktrees/x\n",
+    "api/.codex-worktrees/x/a.js": "process.env.API_COPY",
+    "web-wt/.git": "gitdir: /web/.git/worktrees/web-wt\n",
+    "web-wt/a.js": "process.env.WEB_COPY",
+  });
+  assert.deepEqual([...scanProject(dir).usages.keys()].sort(), ["API_KEY", "DB_URL"]);
+});
+
+test("test runner and monitoring configs count as test code; app configs don't", () => {
+  const files = {
+    "playwright.config.ts": "process.env.E2E_BASE_URL",
+    "vitest.config.mts": "process.env.VITEST_POOL",
+    "checkly.config.ts": "process.env.CHECKLY_EMAIL",
+    ".storybook/main.ts": "process.env.STORYBOOK_API",
+    "next.config.ts": "process.env.FILES_ORIGIN",
+    "drizzle.config.ts": "process.env.DATABASE_URL",
+  };
+  const scan = scanProject(tree(files));
+  assert.deepEqual([...scan.usages.keys()].sort(), ["DATABASE_URL", "FILES_ORIGIN"]);
+  assert.deepEqual([...scan.testKeys].sort(), ["CHECKLY_EMAIL", "E2E_BASE_URL", "STORYBOOK_API", "VITEST_POOL"]);
+});
+
 test("worktrees and python virtualenvs are skipped", () => {
   const dir = tree({ "a.js": "process.env.A", ".worktrees/x/a.js": "process.env.COPY", "env/pyvenv.cfg": "", "env/lib/x.py": 'os.getenv("VENV")' });
   assert.deepEqual([...scanProject(dir).usages.keys()], ["A"]);
