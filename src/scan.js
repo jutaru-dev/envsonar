@@ -1,6 +1,6 @@
 // @ts-check
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, extname, join, relative, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { PROFILES } from "./profiles.js";
 
 /**
@@ -22,7 +22,17 @@ import { PROFILES } from "./profiles.js";
  *   dynamic: DynamicRead[],
  *   provided: Map<string, Provided>,
  *   implicit: Implicit[],
+ *   testKeys: Set<string>,
+ *   mentions: Set<string>,
+ *   ignoreKeys: string[],
+ *   workspaceKeys: Set<string>,
+ *   workspaces: string[],
  * }} ScanResult
+ *   workspaceKeys — keys read by the monorepo packages this app depends on (`@dub/email` reading SMTP_HOST):
+ *   they make a documented key "used"; workspaces — those packages' directories, relative to the scanned root
+ *   testKeys — keys read only by skipped test code: they make a documented key "used", never "undocumented"
+ *   mentions — UPPER_SNAKE string literals in code, such as `oauth(Auth0Provider, "AUTH0_CLIENT_ID")` read through `process.env[name]`
+ *   ignoreKeys — default and user ignore patterns: such keys are never reported
  * @typedef {{
  *   add: (key: string, line: number, flags?: Flags) => void,
  *   section: (prefix: string, line: number) => void,
@@ -31,8 +41,14 @@ import { PROFILES } from "./profiles.js";
  *   bind: (binding: Binding) => void,
  *   optionClass: (name: string, cls: OptionClass) => void,
  *   mark: (marker: string) => void,
+ *   wrapper: (def: WrapperDef) => void,
+ *   call: (call: KeyCall) => void,
  *   lineAt: (offset: number) => number,
  * }} Sink
+ * @typedef {{ name: string, direct: boolean, via: string[], defaultArg: boolean, line: number, endLine: number }} WrapperDef
+ *   a function that reads the variable named by its first parameter: `env(key)`, `getConfigValue(key, fallback)`
+ * @typedef {{ name: string, key: string, line: number, withArg: boolean, fallback: boolean }} KeyCall
+ *   a call whose first argument is an UPPER_SNAKE string literal; it's a read if `name` turns out to be a wrapper
  * @typedef {{ re: RegExp, call?: boolean, member?: boolean, optional?: boolean }} Pattern
  * @typedef {{ line: string[], block: [string, string][], quotes: string, multiline?: string, triple?: boolean, lineAfterSpace?: boolean }} CommentStyle
  * @typedef {{ name: string, test: (file: string) => boolean, comments?: CommentStyle, patterns: Pattern[], extra?: (text: string, sink: Sink, file: string) => void }} Language
@@ -199,7 +215,7 @@ function stringRanges(text) {
 /** @param {string} text @param {Sink} sink */
 function jsExtra(text, sink) {
   // const { A, B: alias, C = "x" } = process.env
-  for (const m of text.matchAll(re(String.raw`\{([^{}]*)\}\s*=\s*${JS_ENV}\b`))) {
+  for (const m of text.matchAll(re(String.raw`\{([^{}]*)\}\s*=\s*${JS_ENV}\s*(?=[;\n)]|$)`))) {
     const line = sink.lineAt(m.index ?? 0);
     for (const part of m[1].split(",")) {
       const name = part.trim().split(/[:=\s]/)[0];
@@ -223,6 +239,14 @@ function jsExtra(text, sink) {
   for (const m of text.matchAll(re(String.raw`\b${JS_ENV}\[([^\]\n]{1,80})\]`))) {
     if (!/^\s*(['"`])[A-Za-z_]\w*\1\s*$/.test(m[1])) sink.dynamic(m[0], sink.lineAt(m.index ?? 0));
   }
+
+  // NestJS: this.configService.get<string>("SMTP_HOST", "localhost"), configService.getOrThrow("JWT_SECRET")
+  for (const m of text.matchAll(/\b\w*[cC]onfigService\s*\??\.\s*(get|getOrThrow)\s*(?:<[^>()]*>)?\(\s*(['"`])([A-Z][A-Z0-9_]+)\2\s*(,)?/g)) {
+    const end = (m.index ?? 0) + m[0].length;
+    const optional = (m[1] === "get" && Boolean(m[4])) || FALLBACK_AFTER.test(text.slice(end, end + 60));
+    sink.add(m[3], sink.lineAt(m.index ?? 0), { optional });
+  }
+  wrappers(text, sink, "js");
 
   // envalid: cleanEnv(process.env, { PORT: port({ default: 3000 }) })
   if (/\bcleanEnv\s*\(/.test(text)) {
@@ -250,6 +274,83 @@ function pyExtra(text, sink) {
     sink.dynamic(m[0].replace(/\s*,$/, ")"), sink.lineAt(m.index ?? 0));
   }
   pydanticSettings(text, sink);
+  wrappers(text, sink, "py");
+}
+
+/** `)` then `?? x` / `|| x` / `or x`: the value read just before has a fallback */
+const FALLBACK_AFTER = /^[^\n)]*\)\s*(?:\?\.\w+\(\)\s*)?(?:\?\?|\|\||or\b)/;
+const JS_KEYWORDS = new Set(["if", "for", "while", "switch", "catch", "function", "return", "typeof", "new", "await", "super", "constructor"]);
+
+/**
+ * Project helpers around the environment, so `env("SMTP_HOST")` or `this.getConfigValue("APP_SECRET", "x")` count as reads.
+ * A helper is a function whose body reads the variable named by its first parameter: `process.env[key]`,
+ * `configService.get(key)`, `os.getenv(key)`, or another helper (`requireEnv` calling `env`). Definitions and calls
+ * usually sit in different files, so scanProject matches them up.
+ *
+ * @param {string} text
+ * @param {Sink} sink
+ * @param {"js" | "py"} lang
+ */
+function wrappers(text, sink, lang) {
+  // signatures are length-bounded: an open-ended [^)]* tried from every line start is quadratic on big files
+  const defs =
+    lang === "js"
+      ? [
+          /\bfunction\s*\*?\s*([A-Za-z_$][\w$]*)\s*(?:<[^>()]{0,200}>)?\s*\(\s*([A-Za-z_$][\w$]*)([^)]{0,300})\)/g,
+          /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;]{1,200})?=\s*(?:async\s*)?(?:<[^>()]{0,200}>)?\s*\(\s*([A-Za-z_$][\w$]*)([^)]{0,300})\)\s*(?::[^=;{]{0,200}?)?=>/g,
+          /^[ \t]*(?:(?:public|private|protected|static|async|override)\s+)*([A-Za-z_$][\w$]*)\s*(?:<[^>()]{0,200}>)?\(\s*([A-Za-z_$][\w$]*)([^)]{0,300})\)\s*(?::\s*[^{;=]{1,200})?\{/gm,
+        ]
+      : [/^([ \t]*)def\s+([A-Za-z_]\w*)\s*\(\s*(?:self\s*,\s*|cls\s*,\s*)?([A-Za-z_]\w*)([^)]{0,300})\)[^:\n]*:/gm];
+  // a helper around the environment mentions it somewhere: process.env, configService, getenv, settings
+  const mayDefine = /env|config|setting/i.test(text);
+  for (const pattern of mayDefine ? defs : []) {
+    for (const m of text.matchAll(pattern)) {
+      const [name, param, rest] = lang === "py" ? [m[2], m[3], m[4]] : [m[1], m[2], m[3]];
+      if (JS_KEYWORDS.has(name)) continue;
+      const start = (m.index ?? 0) + m[0].length;
+      const body = lang === "py" ? pythonBlock(text, start, m[1].length) : jsBody(text, start);
+      const P = param.replace(/\$/g, "\\$");
+      // cheap check first: a helper passes its parameter on (`(key`) or indexes with it (`[key`)
+      if (!new RegExp(String.raw`[([]\s*${P}\b`).test(body)) continue;
+      const direct =
+        lang === "js"
+          ? new RegExp(String.raw`(?:process\s*\??\.\s*env|import\.meta\.env|Bun\.env)\s*\??\.?\s*\[\s*${P}\s*\]|Deno\.env\.get\(\s*${P}\b|[cC]onfig(?:Service)?\s*\??\.\s*(?:get|getOrThrow)\s*(?:<[^>()]*>)?\(\s*${P}\b`).test(body)
+          : new RegExp(String.raw`\b(?:getenv|environ\.get)\(\s*${P}\b|\benviron\[\s*${P}\s*\]`).test(body);
+      const via = [...body.matchAll(new RegExp(String.raw`(?:\b(?:this|self)\.|(?<![\w$.]))([A-Za-z_$][\w$]*)\s*(?:<[^>()]*>)?\(\s*${P}\b`, "g"))]
+        .map((c) => c[1])
+        .filter((n) => n !== name);
+      if (!direct && !via.length) continue;
+      const line = sink.lineAt(m.index ?? 0);
+      sink.wrapper({ name, direct, via, defaultArg: /,\s*(?:default|fallback|def)\w*/i.test(rest), line, endLine: sink.lineAt(start + body.length) });
+    }
+  }
+  const call =
+    lang === "js"
+      ? /(?:\bthis\.|(?<![\w$.]))([A-Za-z_$][\w$]*)\s*(?:<[^>()]*>)?\(\s*(['"`])([A-Z][A-Z0-9_]+)\2\s*(,)?/g
+      : /(?:\bself\.|(?<![\w.]))([A-Za-z_]\w*)\(\s*(['"])([A-Z][A-Z0-9_]+)\2\s*(,)?/g;
+  for (const m of text.matchAll(call)) {
+    const end = (m.index ?? 0) + m[0].length;
+    sink.call({ name: m[1], key: m[3], line: sink.lineAt(m.index ?? 0), withArg: Boolean(m[4]), fallback: FALLBACK_AFTER.test(text.slice(end - 1, end + 60)) });
+  }
+}
+
+/** A JS function body after its signature: `{ ... }`, or an arrow's expression up to the end of the statement. @param {string} text @param {number} from */
+function jsBody(text, from) {
+  const open = /^\s*/.exec(text.slice(from))?.[0].length ?? 0;
+  if (text[from + open] === "{") return text.slice(from, matching(text, from + open, "{", "}") + 1);
+  const stop = text.slice(from, from + 1000).search(/;|\n\s*\n/);
+  return text.slice(from, stop < 0 ? from + 1000 : from + stop);
+}
+
+/** The indented block that follows a Python `def ...:`. @param {string} text @param {number} from @param {number} indent */
+function pythonBlock(text, from, indent) {
+  const lines = text.slice(from).split("\n");
+  let length = lines[0].length + 1;
+  for (const l of lines.slice(1)) {
+    if (l.trim() && l.length - l.trimStart().length <= indent) break;
+    length += l.length + 1;
+  }
+  return text.slice(from, from + length);
 }
 
 /**
@@ -263,9 +364,13 @@ function pydanticSettings(text, sink) {
   if (!text.includes("BaseSettings")) return;
   const lines = text.split(/\r?\n/);
   const indentOf = (/** @type {string} */ l) => l.length - l.trimStart().length;
+  // settings classes: BaseSettings itself, a settings class from this file, or an imported `...Config` / `...Settings` mixin
+  const settings = new Set(["BaseSettings"]);
   for (let i = 0; i < lines.length; i++) {
-    const head = /^([ \t]*)class\s+\w+\s*\(([^)]*)\)\s*:/.exec(lines[i]);
-    if (!head || !/\bBaseSettings\b/.test(head[2])) continue;
+    const head = /^([ \t]*)class\s+(\w+)\s*\(([^)]*)\)\s*:/.exec(lines[i]);
+    const bases = head?.[3].split(",").map((b) => b.trim().split(/[.[\s]/).pop() ?? "") ?? [];
+    if (!head || !bases.some((b) => settings.has(b) || /^\w+(?:Config|Settings)$/.test(b))) continue;
+    settings.add(head[2]);
     /** @type {[number, string][]} */
     const body = [];
     for (let j = i + 1; j < lines.length; j++) {
@@ -284,7 +389,8 @@ function pydanticSettings(text, sink) {
       let value = f[3]?.trim();
       // Field( spread over several lines by a formatter: read on until the parentheses balance
       for (let k = j + 1; value !== undefined && k < lines.length && balance(value) > 0; k++) value = `${value} ${lines[k].trim()}`;
-      const alias = /\b(?:validation_)?alias\s*=\s*['"]([^'"]+)['"]/.exec(value ?? "")?.[1];
+      // validation_alias=AliasChoices("EVENT_BUS_REDIS_URL", "PUBSUB_REDIS_URL"): the first name is the main one
+      const alias = /\b(?:validation_)?alias\s*=\s*(?:AliasChoices\(\s*)?['"]([^'"]+)['"]/.exec(value ?? "")?.[1];
       const optional =
         value !== undefined &&
         (!value.startsWith("Field(") || /\bdefault(?:_factory)?\s*=/.test(value) || /^Field\(\s*(?=[^\s.)])(?!\w+\s*=)/.test(value));
@@ -538,7 +644,8 @@ export const LANGUAGES = [
     name: "Docker Compose",
     test: byName(/^(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml$/i),
     comments: COMMENT_STYLES.yaml,
-    patterns: [{ re: /\$\{(?<key>[A-Za-z_][A-Za-z0-9_]*)(?:(?<def>:?[-?+])|(?=}))/g }, { re: /(?<![$\w])\$(?<key>[A-Za-z_][A-Za-z0-9_]*)/g }],
+    // `$${X}` and `$$X` are escapes: a literal `$` for the container's shell, not interpolation
+    patterns: [{ re: /(?<!\$)\$\{(?<key>[A-Za-z_][A-Za-z0-9_]*)(?:(?<def>:?[-?+])|(?=}))/g }, { re: /(?<![$\w])\$(?<key>[A-Za-z_][A-Za-z0-9_]*)/g }],
     extra: composeExtra,
   },
 ];
@@ -554,7 +661,22 @@ export const DEFAULT_IGNORE_DIRS = [
 export const DEFAULT_IGNORE_KEYS = [
   "NODE_ENV", "CI", "HOME", "PATH", "PWD", "USER", "USERNAME", "SHELL", "TERM", "TZ", "LANG", "HOSTNAME",
   "TMPDIR", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "MODE", "DEV", "PROD", "SSR", "BASE_URL",
-  "GITHUB_*", "RUNNER_*", "VERCEL_*", "NETLIFY_*", "npm_*", "ASPNETCORE_ENVIRONMENT", "DOTNET_ENVIRONMENT",
+  "__*", "NEXT_RUNTIME", "NEXT_PHASE", "npm_*", "ASPNETCORE_ENVIRONMENT", "DOTNET_ENVIRONMENT", "LC_*", "PYTHON*",
+  "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+  "CARGO_*", "VITEST", "VITEST_*", "JEST_WORKER_ID",
+  // telemetry opt-outs read by libraries (consoledonottrack.com, Scarf, Chroma)
+  "DO_NOT_TRACK", "SCARF_NO_ANALYTICS", "ANONYMIZED_TELEMETRY",
+  // set by GitHub Actions; GITHUB_CLIENT_ID or GITHUB_TOKEN of your app are not in this list
+  "RUNNER_*", "GITHUB_ACTION", "GITHUB_ACTION_*", "GITHUB_ACTIONS", "GITHUB_ACTOR", "GITHUB_ACTOR_ID", "GITHUB_API_URL",
+  "GITHUB_BASE_REF", "GITHUB_ENV", "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH", "GITHUB_GRAPHQL_URL", "GITHUB_HEAD_REF",
+  "GITHUB_JOB", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_REF", "GITHUB_REF_*", "GITHUB_REPOSITORY", "GITHUB_REPOSITORY_*",
+  "GITHUB_RETENTION_DAYS", "GITHUB_RUN_*", "GITHUB_SERVER_URL", "GITHUB_SHA", "GITHUB_STEP_SUMMARY",
+  "GITHUB_TRIGGERING_ACTOR", "GITHUB_WORKFLOW", "GITHUB_WORKFLOW_*", "GITHUB_WORKSPACE",
+  // set by Vercel and Netlify on deploy; your own VERCEL_API_KEY is not
+  "VERCEL", "VERCEL_ENV", "VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_REGION",
+  "VERCEL_DEPLOYMENT_ID", "VERCEL_GIT_*", "VERCEL_SKEW_PROTECTION_ENABLED", "VERCEL_AUTOMATION_BYPASS_SECRET", "VERCEL_OIDC_TOKEN",
+  "NEXT_PUBLIC_VERCEL_ENV", "NEXT_PUBLIC_VERCEL_URL", "NEXT_PUBLIC_VERCEL_BRANCH_URL", "NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL",
+  "NEXT_PUBLIC_VERCEL_GIT_*", "NETLIFY", "NETLIFY_DEV", "NETLIFY_LOCAL", "NETLIFY_IMAGES_CDN_DOMAIN",
 ];
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -599,6 +721,9 @@ function applyPatterns(text, patterns, sink, skip) {
   }
 }
 
+const MENTION = /(['"`])([A-Z][A-Z0-9]*_[A-Z0-9_]+)\1/g;
+const LARAVEL_CONFIG = /(?:^|\/)config\/(?:[\w-]+\/)*[\w-]+\.php$/i;
+
 /**
  * Everything envsonar learns from one file.
  *
@@ -620,6 +745,12 @@ export function extractFile(text, file) {
   const optionClasses = new Map();
   /** @type {Set<string>} */
   const markers = new Set();
+  /** @type {WrapperDef[]} */
+  const wrapperDefs = [];
+  /** @type {KeyCall[]} */
+  const calls = [];
+  /** @type {Set<string>} */
+  const mentions = new Set();
   const langs = LANGUAGES.filter((l) => l.test(file));
   if (langs.length) {
     /** @type {Sink} */
@@ -635,21 +766,26 @@ export function extractFile(text, file) {
       bind: (binding) => bindings.push(binding),
       optionClass: (name, cls) => optionClasses.set(name, cls),
       mark: (marker) => markers.add(marker),
+      wrapper: (def) => wrapperDefs.push(def),
+      call: (c) => calls.push(c),
       lineAt: lineIndex(text),
     };
     for (const lang of langs) {
       const code = lang.comments ? stripComments(text, lang.comments) : text;
       applyPatterns(code, lang.patterns, sink);
       lang.extra?.(code, sink, file);
+      if (lang.name !== "Docker Compose") for (const m of code.matchAll(MENTION)) mentions.add(m[2]);
     }
   }
   // a key defined by an env schema (zod, envalid, t3-env) takes its optionality from the schema alone
   const fromSchema = new Set([...found.values()].filter((f) => f.schema).map((f) => f.key));
+  // Laravel reads the environment only in config/*.php, and `env('X')` there yields null when X is unset: config decides
+  const laravelConfig = LARAVEL_CONFIG.test(file.split(sep).join("/"));
   const result = [...found.values()]
     .filter((f) => f.schema || !fromSchema.has(f.key))
-    .map(({ key, line, optional, ci }) => ({ key, line, ...(optional ? { optional } : {}), ...(ci ? { ci } : {}) }))
+    .map(({ key, line, optional, ci }) => ({ key, line, ...(optional || laravelConfig ? { optional: true } : {}), ...(ci ? { ci } : {}) }))
     .sort((a, b) => a.line - b.line);
-  return { found: result, sections, dynamic, provided, markers, bindings, optionClasses };
+  return { found: result, sections, dynamic, provided, markers, bindings, optionClasses, wrappers: wrapperDefs, calls, mentions };
 }
 
 /**
@@ -668,23 +804,30 @@ export function extractKeys(text, file) {
  * SDKs, compose files and appsettings.json provide or read on their own.
  *
  * @param {string} root
- * @param {{ ignoreDirs?: string[], ignoreKeys?: string[], includeTests?: boolean }} [options]
+ * @param {{ ignoreDirs?: string[], ignoreKeys?: string[], includeTests?: boolean, workspaces?: boolean }} [options]
+ *   workspaces — also read the workspace packages the app depends on (default true)
  * @returns {ScanResult}
  */
 export function scanProject(root, options = {}) {
   const gitignore = gitignoreRules(root);
-  const ignoreDirs = new Set([...DEFAULT_IGNORE_DIRS, ...gitignore.names, ...(options.ignoreDirs ?? []), ...(options.includeTests ? [] : TEST_DIRS)]);
+  const ignoreDirs = new Set([...DEFAULT_IGNORE_DIRS, ...gitignore.names, ...(options.ignoreDirs ?? [])]);
   const skipDir = (/** @type {string} */ name, /** @type {string} */ rel, /** @type {boolean} */ netProject) =>
-    ignoreDirs.has(name) || gitignore.paths.has(rel) || (netProject && NET_OUTPUT.has(name)) || (!options.includeTests && TEST_PROJECT.test(name));
-  const ignored = keyMatcher([...DEFAULT_IGNORE_KEYS, ...(options.ignoreKeys ?? [])]);
+    ignoreDirs.has(name) || gitignore.paths.has(rel) || (netProject && NET_OUTPUT.has(name));
+  const testDir = (/** @type {string} */ name) => !options.includeTests && (TEST_DIRS.includes(name) || TEST_PROJECT.test(name));
+  const ignoreKeys = [...DEFAULT_IGNORE_KEYS, ...(options.ignoreKeys ?? [])];
+  const ignored = keyMatcher(ignoreKeys);
   /** @type {ScanResult} */
-  const result = { files: 0, usages: new Map(), sections: new Map(), dynamic: [], provided: new Map(), implicit: [] };
+  const result = { files: 0, usages: new Map(), sections: new Map(), dynamic: [], provided: new Map(), implicit: [], testKeys: new Set(), mentions: new Set(), ignoreKeys, workspaceKeys: new Set(), workspaces: [] };
   /** @type {Set<string>} */
   const markers = new Set();
   /** @type {(Binding & { file: string })[]} */
   const bindings = [];
   /** @type {Map<string, OptionClass & { file: string }>} */
   const optionClasses = new Map();
+  /** @type {(WrapperDef & { file: string })[]} */
+  const wrapperDefs = [];
+  /** @type {(KeyCall & { file: string, test: boolean })[]} */
+  const calls = [];
 
   /** @param {Map<string, Usage[]>} map @param {string} key @param {Usage} usage */
   const push = (map, key, usage) => {
@@ -693,8 +836,8 @@ export function scanProject(root, options = {}) {
     map.set(key, list);
   };
 
-  /** @param {string} dir */
-  const walk = (dir) => {
+  /** @param {string} dir @param {boolean} inTests test code: read only to learn which keys it uses */
+  const walk = (dir, inTests) => {
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -706,16 +849,22 @@ export function scanProject(root, options = {}) {
       const full = join(dir, entry.name);
       const rel = relative(root, full).split(sep).join("/");
       if (entry.isDirectory()) {
-        if (!skipDir(entry.name, rel, netProject) && !existsSync(join(full, "pyvenv.cfg"))) walk(full);
+        if (!skipDir(entry.name, rel, netProject) && !existsSync(join(full, "pyvenv.cfg"))) walk(full, inTests || testDir(entry.name));
         continue;
       }
       if (!entry.isFile()) continue;
-      readManifest(entry.name, full, rel, markers, result.provided);
+      if (!inTests) readManifest(entry.name, full, rel, markers, result.provided);
       if (entry.name.includes(".min.") || !LANGUAGES.some((l) => l.test(entry.name))) continue;
-      if (!options.includeTests && TEST_FILE.test(entry.name)) continue;
       if (statSync(full).size > MAX_FILE_BYTES) continue;
-      result.files++;
       const r = extractFile(readFileSync(full, "utf8"), rel);
+      for (const m of r.mentions) result.mentions.add(m);
+      if (inTests || (!options.includeTests && TEST_FILE.test(entry.name))) {
+        for (const { key } of r.found) result.testKeys.add(key);
+        for (const c of r.calls) calls.push({ ...c, file: rel, test: true });
+        for (const w of r.wrappers) wrapperDefs.push({ ...w, file: rel });
+        continue;
+      }
+      result.files++;
       for (const { key, line, ...flags } of r.found) if (!ignored(key)) push(result.usages, key, { file: rel, line, ...flags });
       for (const { key, line } of r.sections) push(result.sections, key, { file: rel, line });
       for (const { expr, line } of r.dynamic) result.dynamic.push({ file: rel, line, expr });
@@ -723,9 +872,36 @@ export function scanProject(root, options = {}) {
       for (const m of r.markers) markers.add(m);
       for (const b of r.bindings) bindings.push({ ...b, file: rel });
       for (const [name, cls] of r.optionClasses) optionClasses.set(name, { ...cls, file: rel });
+      for (const w of r.wrappers) wrapperDefs.push({ ...w, file: rel });
+      for (const c of r.calls) calls.push({ ...c, file: rel, test: false });
     }
   };
-  walk(root);
+  walk(root, false);
+
+  // env helpers: a function reading the variable its first argument names, directly or through another helper
+  const helpers = new Set(wrapperDefs.filter((w) => w.direct).map((w) => w.name));
+  /** @type {Map<string, string[]>} helper name → functions that call it with their own first parameter */
+  const callers = new Map();
+  for (const w of wrapperDefs) for (const v of w.via) callers.set(v, [...(callers.get(v) ?? []), w.name]);
+  for (const queue = [...helpers]; queue.length; ) {
+    for (const name of callers.get(queue.pop() ?? "") ?? []) if (!helpers.has(name)) helpers.add(name), queue.push(name);
+  }
+  // a second argument is a fallback only for helpers that take one: getConfigValue(key, defaultValue), not requireEnv(key, error)
+  const takesDefault = new Set(wrapperDefs.filter((w) => helpers.has(w.name) && w.defaultArg).map((w) => w.name));
+  for (const c of calls) {
+    if (!helpers.has(c.name) || ignored(c.key)) continue;
+    if (c.test) {
+      result.testKeys.add(c.key);
+      continue;
+    }
+    const optional = c.fallback || (c.withArg && takesDefault.has(c.name));
+    push(result.usages, c.key, { file: c.file, line: c.line, ...(optional ? { optional: true } : {}) });
+  }
+  // `process.env[key]` inside a helper is resolved through its callers, so it's not an unchecked dynamic read
+  /** @type {Map<string, [number, number][]>} */
+  const helperLines = new Map();
+  for (const w of wrapperDefs) if (helpers.has(w.name)) helperLines.set(w.file, [...(helperLines.get(w.file) ?? []), [w.line, w.endLine]]);
+  result.dynamic = result.dynamic.filter((d) => !helperLines.get(d.file)?.some(([a, b]) => a <= d.line && d.line <= b));
 
   // options classes bound to a section: every property is a key under it
   for (const b of bindings) {
@@ -744,7 +920,99 @@ export function scanProject(root, options = {}) {
     const hit = keyMatcher(profile.markers);
     if (all.some(hit)) result.implicit.push({ source: profile.source, keys: profile.keys });
   }
+
+  if (options.workspaces !== false) {
+    for (const dir of workspaceDeps(root)) {
+      const sub = scanProject(dir, { ...options, workspaces: false });
+      for (const key of [...sub.usages.keys(), ...sub.testKeys, ...sub.mentions]) result.workspaceKeys.add(key);
+      for (const i of sub.implicit) if (!result.implicit.some((x) => x.source === i.source)) result.implicit.push(i);
+      result.workspaces.push(relative(root, dir).split(sep).join("/"));
+    }
+  }
   return result;
+}
+
+/**
+ * In a monorepo (pnpm, npm, yarn or bun workspaces), the local packages `root` depends on, directly or through
+ * each other: `apps/web` → `@dub/email` → `packages/email`. Empty outside a monorepo or at its root.
+ *
+ * @param {string} root
+ * @returns {string[]} absolute directories
+ */
+export function workspaceDeps(root) {
+  const app = resolve(root);
+  /** @param {string} dir */
+  const manifest = (dir) => {
+    try {
+      return parseJson(readFileSync(join(dir, "package.json"), "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  /** @param {any} json */
+  const depsOf = (json) =>
+    ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].flatMap((f) => Object.keys(json?.[f] ?? {}));
+  if (!manifest(app)) return [];
+
+  /** @type {string[]} */
+  let patterns = [];
+  let top = "";
+  for (let dir = dirname(app), i = 0; i < 6 && dir !== dirname(dir); dir = dirname(dir), i++) {
+    const json = manifest(dir);
+    const ws = Array.isArray(json?.workspaces) ? json.workspaces : json?.workspaces?.packages;
+    if (Array.isArray(ws)) patterns = ws;
+    else if (existsSync(join(dir, "pnpm-workspace.yaml"))) {
+      const yaml = readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8").replace(/\r/g, "");
+      const block = /^packages\s*:\s*\n((?:[ \t]+-.*\n?|[ \t]*#.*\n?|[ \t]*\n)*)/m.exec(yaml)?.[1] ?? "";
+      patterns = [...block.matchAll(/^[ \t]+-\s*["']?([^"'#\s]+)/gm)].map((m) => m[1]);
+    }
+    if (patterns.length) {
+      top = dir;
+      break;
+    }
+  }
+  if (!top) return [];
+
+  /** @type {Map<string, string>} package name → directory */
+  const byName = new Map();
+  /** @param {string} dir */
+  const add = (dir) => {
+    const name = manifest(dir)?.name;
+    if (typeof name === "string" && resolve(dir) !== app) byName.set(name, resolve(dir));
+  };
+  /** @param {string} dir */
+  const subdirs = (dir) => {
+    try {
+      return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== "node_modules").map((e) => join(dir, e.name));
+    } catch {
+      return [];
+    }
+  };
+  for (const pattern of patterns) {
+    if (pattern.startsWith("!")) continue;
+    const parts = pattern.replace(/\/+$/, "").split("/");
+    /** @type {string[]} */
+    let dirs = [top];
+    for (const part of parts) {
+      if (part === "**") dirs = dirs.flatMap((d) => [d, ...subdirs(d), ...subdirs(d).flatMap(subdirs)]);
+      else if (part.includes("*")) {
+        const re = new RegExp(`^${part.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);
+        dirs = dirs.flatMap((d) => subdirs(d).filter((s) => re.test(basename(s))));
+      } else dirs = dirs.map((d) => join(d, part));
+    }
+    for (const d of dirs) add(d);
+  }
+
+  /** @type {Set<string>} */
+  const seen = new Set();
+  const queue = depsOf(manifest(app));
+  while (queue.length && seen.size < 200) {
+    const dir = byName.get(queue.pop() ?? "");
+    if (!dir || seen.has(dir)) continue;
+    seen.add(dir);
+    queue.push(...depsOf(manifest(dir)));
+  }
+  return [...seen];
 }
 
 /**

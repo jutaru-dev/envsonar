@@ -97,7 +97,9 @@ test("defaults: ??, ||, Python and PHP second argument, compose :-", () => {
   const opt = (text, file) => extractKeys(text, file).map((f) => `${f.key}${f.optional ? "?" : ""}`);
   assert.deepEqual(opt("process.env.A ?? 1; process.env.B || 2; f(process.env.C, process.env.D)", "a.js"), ["A?", "B?", "C", "D"]);
   assert.deepEqual(opt('os.getenv("A", "x")\nos.getenv("B")\nos.getenv("C") or "y"', "a.py"), ["A?", "B", "C?"]);
-  assert.deepEqual(opt("env('A', 'x'); env('B');", "config/app.php"), ["A?", "B"]);
+  assert.deepEqual(opt("env('A', 'x'); env('B');", "app/helpers.php"), ["A?", "B"]);
+  // Laravel config files: env('X') without a default is null, so every read there is optional
+  assert.deepEqual(opt("env('A', 'x'); env('B');", "config/database.php"), ["A?", "B?"]);
   assert.deepEqual(opt("x: ${A:-1}\ny: ${B}\nz: ${C:?err}\nw: $D", "compose.yaml"), ["A?", "B", "C", "D"]);
 });
 
@@ -297,4 +299,146 @@ test(".NET options: a nested class doesn't steal the outer class's properties", 
 test("an env alias inside a string is not a read; inside ${} it is", () => {
   const src = 'const env = process.env;\nconst file = "env.ts";\nconst note = `see env.md`;\nconst url = `${env.API_URL}/x`;\nenv.REAL';
   assert.deepEqual(keys(src, "config.ts"), ["API_URL", "REAL"]);
+});
+
+test("destructuring from an expression that merely starts with process.env is not a read", () => {
+  const src = 'const { continent, region } =\n  process.env.VERCEL === "1" ? geo(req) : LOCAL;\nconst { A, B = 1 } = process.env;';
+  assert.deepEqual(extractKeys(src, "a.ts").map((f) => `${f.key}${f.optional ? "?" : ""}`), ["VERCEL", "A", "B?"]);
+});
+
+test("bundler internals (__NEXT_*, NEXT_RUNTIME) are ignored", () => {
+  const dir = tree({ "vite.config.ts": "process.env.__NEXT_ROUTER_BASEPATH; process.env.NEXT_RUNTIME; process.env.API" });
+  assert.deepEqual([...scanProject(dir).usages.keys()], ["API"]);
+});
+
+test("NestJS ConfigService: get with a default is optional, getOrThrow is required", () => {
+  const src = [
+    "this.configService.get<string>('SMTP_HOST', 'localhost');",
+    "configService.getOrThrow('JWT_SECRET');",
+    "this.configService.get<string>('API_KEY');",
+    "this.configService.get<number>('PORT') ?? 3000;",
+    "this.config.get('lower.path');",
+  ].join("\n");
+  assert.deepEqual(extractKeys(src, "mail.service.ts").map((f) => `${f.key}${f.optional ? "?" : ""}`), ["SMTP_HOST?", "JWT_SECRET", "API_KEY", "PORT?"]);
+});
+
+test("project env helpers are followed across files, also through another helper", () => {
+  const files = {
+    "lib/env.ts": [
+      "export const env = <K extends EnvKey>(variable: K): EnvValue<K> => {",
+      "  return process?.env?.[variable] as EnvValue<K>;",
+      "};",
+      "export const requireEnv = (variable: string, error?: Error) => {",
+      "  const value = env(variable);",
+      "  if (!value) throw error;",
+      "  return value;",
+      "};",
+    ].join("\n"),
+    "server/env.service.ts": [
+      "export class EnvironmentService {",
+      "  getAppSecret() { return this.getConfigValue('APP_SECRET'); }",
+      "  getPort() { return this.getConfigValue('PORT', '3000'); }",
+      "  private getConfigValue(key: string, defaultValue?: string): string {",
+      "    return this.configService.get<string>(key) || defaultValue;",
+      "  }",
+      "}",
+    ].join("\n"),
+    "app/page.ts": "env('NEXT_PUBLIC_URL'); requireEnv('SIGNING_KEY', new Error('x')); t('NOT_A_HELPER');",
+    "worker/settings.py": 'def setting(name, default=None):\n    return os.getenv(name, default)\n\nTOKEN = setting("BOT_TOKEN")\nTTL = setting("CACHE_TTL", 60)\n',
+  };
+  const scan = scanProject(tree(files));
+  const got = [...scan.usages].map(([k, u]) => `${k}${u.every((x) => x.optional) ? "?" : ""}`).sort();
+  assert.deepEqual(got, ["APP_SECRET", "BOT_TOKEN", "CACHE_TTL?", "NEXT_PUBLIC_URL", "PORT?", "SIGNING_KEY"]);
+  assert.deepEqual(scan.dynamic, [], "reads inside a helper are resolved through its callers");
+});
+
+test("a documented key read only by tests is not unused", () => {
+  const files = { "app.js": "process.env.A", "e2e/login.spec.ts": "process.env.E2E_USER", "test/helpers.js": "process.env.T" };
+  assert.deepEqual(findings(files, "A=\nE2E_USER=\nT=\nLEFTOVER=\n"), ["unused LEFTOVER"]);
+});
+
+test("platform keys are ignored, app keys with the same prefix are not", () => {
+  const files = { "app.js": "process.env.GITHUB_SHA; process.env.VERCEL_URL; process.env.HTTPS_PROXY; process.env.GITHUB_CLIENT_ID" };
+  assert.deepEqual(findings(files, "GITHUB_CLIENT_ID=\nVERCEL_ENV=\nVERCEL_API_KEY=\n"), ["unused VERCEL_API_KEY"]);
+});
+
+test("a key named in a string literal counts as read", () => {
+  const files = { "auth.ts": 'oauth(Auth0Provider, "AUTH0_CLIENT_ID");\nconst get = (name) => process.env[name];' };
+  assert.deepEqual(findings(files, "AUTH0_CLIENT_ID=\nAUTH0_ISSUER=\n"), ["unused AUTH0_ISSUER"]);
+});
+
+test("compose $${X} is an escape, not interpolation", () => {
+  assert.deepEqual(keys("command: sh -c 'echo $${DIR} $$FLAG ${REAL}'", "docker-compose.yml"), ["REAL"]);
+});
+
+test("pydantic: settings mixins inherited from another config class, AliasChoices", () => {
+  const py = [
+    "from pydantic import AliasChoices, Field",
+    "from pydantic_settings import BaseSettings",
+    "from .redis import RedisConfig",
+    "class DatabaseConfig(BaseSettings):",
+    "    DB_HOST: str",
+    "class CeleryConfig(DatabaseConfig):",
+    "    CELERY_BROKER_URL: str | None = Field(default=None)",
+    "class CacheConfig(RedisConfig):",
+    '    inner_url: str = Field(validation_alias=AliasChoices("EVENT_BUS_REDIS_URL", "PUBSUB_REDIS_URL"), default="")',
+    "class Plain(object):",
+    "    NOT_A_SETTING: str",
+  ].join("\n");
+  assert.deepEqual(keys(py, "configs/middleware.py"), ["DB_HOST", "CELERY_BROKER_URL", "EVENT_BUS_REDIS_URL"]);
+});
+
+test("a key documented as a commented-out line is not undocumented", () => {
+  const files = { "app.js": "process.env.LOG_LEVEL; process.env.PORT; process.env.SECRET" };
+  assert.deepEqual(findings(files, "PORT=3000\n# LOG_LEVEL=info\n# Note: SECRET is required\n"), ["undocumented SECRET"]);
+});
+
+test("commented-out keys: only UPPER_SNAKE assignments count, and only in the example", () => {
+  const ex = parseEnv("# LOG_LEVEL=info\n# set mode=prod in cluster\n#export CACHE_TTL=60\n");
+  assert.deepEqual([...(ex.commented?.keys() ?? [])], ["LOG_LEVEL", "CACHE_TTL"]);
+  const scan = scanProject(tree({ "app.js": "process.env.LOG_LEVEL" }));
+  // a commented key in the example is optional: not missing from .env, and .env's own comments change nothing
+  const got = check({ example: ex, exampleFile: ".env.example", env: parseEnv("# LOG_LEVEL=debug\n"), scan }).map((f) => `${f.code} ${f.key}`);
+  assert.deepEqual(got, []);
+});
+
+test("monorepo: keys read by workspace packages the app depends on are used", () => {
+  const dir = tree({
+    "package.json": JSON.stringify({ private: true, workspaces: ["apps/*", "packages/*"] }),
+    "apps/web/package.json": JSON.stringify({ name: "web", dependencies: { "@acme/email": "workspace:*", next: "15" } }),
+    "apps/web/app.ts": "process.env.DATABASE_URL",
+    "packages/email/package.json": JSON.stringify({ name: "@acme/email", dependencies: { "@acme/env": "workspace:*" } }),
+    "packages/email/send.ts": "process.env.SMTP_HOST",
+    "packages/env/package.json": JSON.stringify({ name: "@acme/env" }),
+    "packages/env/index.ts": "process.env.RESEND_API_KEY",
+    "packages/billing/package.json": JSON.stringify({ name: "@acme/billing" }),
+    "packages/billing/index.ts": "process.env.STRIPE_KEY",
+  });
+  const scan = scanProject(join(dir, "apps/web"));
+  assert.deepEqual(scan.workspaces.sort(), ["../../packages/email", "../../packages/env"]);
+  const example = parseEnv("DATABASE_URL=\nSMTP_HOST=\nRESEND_API_KEY=\nSTRIPE_KEY=\n");
+  assert.deepEqual(check({ example, exampleFile: ".env.example", scan }).map((f) => `${f.code} ${f.key}`), ["unused STRIPE_KEY"]);
+});
+
+test("monorepo: pnpm-workspace.yaml", () => {
+  const dir = tree({
+    "pnpm-workspace.yaml": "packages:\r\n  - 'apps/*'\r\n  # shared code\r\n  - \"packages/**\"\r\n",
+    "apps/api/package.json": JSON.stringify({ name: "api", dependencies: { "@acme/db": "workspace:^" } }),
+    "packages/infra/db/package.json": JSON.stringify({ name: "@acme/db" }),
+    "packages/infra/db/index.ts": "process.env.DATABASE_URL",
+  });
+  assert.ok(scanProject(join(dir, "apps/api")).workspaceKeys.has("DATABASE_URL"));
+});
+
+test("monorepo: a shared package only excuses unused keys, it never adds undocumented ones", () => {
+  const dir = tree({
+    "package.json": JSON.stringify({ workspaces: ["apps/*", "packages/*"] }),
+    "apps/api/package.json": JSON.stringify({ name: "api", dependencies: { "@acme/lib": "workspace:*" } }),
+    "apps/api/main.ts": "process.env.API_PORT",
+    "packages/lib/package.json": JSON.stringify({ name: "@acme/lib" }),
+    "packages/lib/web-only.ts": "process.env.NEXT_PUBLIC_WEBAPP_URL; process.env.STRIPE_SECRET",
+  });
+  const scan = scanProject(join(dir, "apps/api"));
+  const got = check({ example: parseEnv("API_PORT=\nSTRIPE_SECRET=\n"), exampleFile: ".env.example", scan }).map((f) => `${f.code} ${f.key}`);
+  assert.deepEqual(got, []);
 });

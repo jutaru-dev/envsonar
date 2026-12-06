@@ -7,8 +7,12 @@
  *   entries: Map<string, Entry>,
  *   duplicates: { key: string, lines: number[] }[],
  *   errors: ParseIssue[],
+ *   commented?: Map<string, number>,
  * }} ParsedEnv
+ *   commented — keys documented as a commented-out line, `# LOG_LEVEL=info`: optional settings shown but not set
  */
+
+const COMMENTED = /^#\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=/;
 
 const KEY = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
 
@@ -28,11 +32,18 @@ export function parseEnv(text) {
   const seen = new Map();
   /** @type {ParseIssue[]} */
   const errors = [];
+  /** @type {Map<string, number>} */
+  const commented = new Map();
 
   for (let i = 0; i < lines.length; i++) {
     const lineNo = i + 1;
     const raw = lines[i].trim();
-    if (raw === "" || raw.startsWith("#")) continue;
+    if (raw.startsWith("#")) {
+      const key = COMMENTED.exec(raw)?.[1];
+      if (key && !commented.has(key)) commented.set(key, lineNo);
+      continue;
+    }
+    if (raw === "") continue;
 
     const body = raw.startsWith("export ") ? raw.slice(7).trimStart() : raw;
     const eq = body.indexOf("=");
@@ -80,7 +91,7 @@ export function parseEnv(text) {
   }
 
   const duplicates = [...seen].filter(([, l]) => l.length > 1).map(([key, l]) => ({ key, lines: l }));
-  return { entries, duplicates, errors };
+  return { entries, duplicates, errors, commented };
 }
 
 /**

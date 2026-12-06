@@ -6,7 +6,7 @@ import { check, fixText } from "./check.js";
 import { parseEnv } from "./parse.js";
 import { scanProject } from "./scan.js";
 
-export const VERSION = "0.2.2";
+export const VERSION = "0.3.0";
 
 const HELP = `envsonar ${VERSION} — find env vars your code reads but .env.example forgot. Never prints a value.
 
@@ -162,11 +162,12 @@ export function run(argv, io) {
   const files = scan ? scan.files : 0;
   const hiddenDefaulted = all.length - findings.length;
   const frameworks = scan ? scan.implicit.map((i) => i.source) : [];
+  const workspaces = scan?.workspaces ?? [];
   io.githubOutput?.(`errors=${errors}\nwarnings=${warnings}`);
 
   if (opt.json) {
     const dynamic = (scan?.dynamic ?? []).map((d) => ({ ...d, file: display(d.file) }));
-    const report = { ok: errors === 0, errors, warnings, scannedFiles: files, frameworks, hiddenDefaulted, findings, dynamic };
+    const report = { ok: errors === 0, errors, warnings, scannedFiles: files, frameworks, workspaces, hiddenDefaulted, findings, dynamic };
     io.out(JSON.stringify(report, null, 2));
     return errors ? 1 : 0;
   }
@@ -185,6 +186,7 @@ export function run(argv, io) {
     : paint.dim(`envsonar · ${display(exampleName)}${env ? ` vs ${display(envName)}` : ""}`);
   io.out(header);
   if (frameworks.length) io.out(paint.dim(`also read by: ${frameworks.join(", ")}`));
+  if (workspaces.length) io.out(paint.dim(`workspace packages: ${workspaces.join(", ")}`));
   const notes = () => {
     if (hiddenDefaulted) io.out(paint.dim(`${plural(hiddenDefaulted, "key")} with a default in code not in ${display(exampleName)} — show with --optional`));
     if (scan?.dynamic.length) {

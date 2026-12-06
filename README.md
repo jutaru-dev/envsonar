@@ -61,28 +61,31 @@ Errors fail the run; `--strict` makes warnings fail too. Reports contain key nam
 
 | Stack | Reads it picks up |
 | --- | --- |
-| **JS / TS** | `process.env.X`, `process.env["X"]`, `import.meta.env.X`, `Bun.env`, `Deno.env.get`, `const { X, Y = 1 } = process.env`, `const env = process.env; env.X` |
+| **JS / TS** | `process.env.X`, `process.env["X"]`, `import.meta.env.X`, `Bun.env`, `Deno.env.get`, `const { X, Y = 1 } = process.env`, `const env = process.env; env.X`; **NestJS** `configService.get("X", default)` / `getOrThrow("X")` |
 | **env schemas** | zod objects passed to `parse(process.env)`, `@t3-oss/env` `createEnv`, envalid `cleanEnv`, also when a formatter wraps them over several lines; `.default()` / `.optional()` count as fallbacks, `runtimeEnv` doesn't override them |
 | **SvelteKit · Vite** | `import { X } from "$env/static/private"`, `$env/dynamic`, `%VITE_X%` in `index.html` |
 | **ASP.NET Core** | `config["Jwt:Key"]` → `Jwt__Key`, `GetValue<T>()`, `GetConnectionString("Db")` → `ConnectionStrings__Db`; options classes bound with `Configure<JwtOptions>(GetSection("Jwt"))`, `GetSection("Jwt").Get<T>()` or `AddOptions<T>()` / `AddOptionsWithValidateOnStart<T>()` + `BindConfiguration("Jwt")` → one key per property, required unless it has a real default; keys with a value in `appsettings.json` don't need a `.env` entry (`appsettings.Development.json` doesn't count, production won't have it); names match case-insensitively, as .NET does |
-| **Python** | `os.getenv`, `os.environ[...]`, `.get` / `.setdefault`, aliases such as `env = dict(os.environ)`; **pydantic-settings** fields with `env_prefix` and `alias` |
+| **Python** | `os.getenv`, `os.environ[...]`, `.get` / `.setdefault`, aliases such as `env = dict(os.environ)`; **pydantic-settings** fields with `env_prefix`, `alias` and `AliasChoices`, including mixins that inherit another settings class |
 | **Go** | `os.Getenv`, `os.LookupEnv`, struct tags `env:"X"` (caarlos0/env) and `envconfig:"X"` |
-| **PHP / Laravel** | `env("X", default)`, `getenv`, `$_ENV`; framework keys Laravel reads from its own config |
+| **PHP / Laravel** | `env("X", default)`, `getenv`, `$_ENV`; reads in `config/*.php` count as optional, since Laravel returns null there; framework keys Laravel reads from its own config |
 | **Ruby · Rust** | `ENV["X"]`, `ENV.fetch`; `env::var`, `dotenvy::var`, `env!`, `option_env!` |
 | **Prisma** | `env("DATABASE_URL")` in `schema.prisma` and `prisma.config.ts` |
-| **Docker Compose** | `${X}`, `${X:-default}`, `${X:?error}`, nested `${A:-${B}}`, `$X`; `environment:` entries supply the app with values |
+| **Docker Compose** | `${X}`, `${X:-default}`, `${X:?error}`, nested `${A:-${B}}`, `$X` (`$${X}` is an escape and is skipped); `environment:` entries supply the app with values |
+| **your own helpers** | `env("X")`, `requireEnv("X")`, `this.getConfigValue("X", fallback)`, Python `setting("X", default)`: any JS/TS or Python function that reads the variable named by its first parameter, directly or through another helper, wherever it is defined in the project |
 
 ### Variables nobody's code names
 
 Some variables are read by a dependency or a container, not by you. envsonar finds the dependency in `package.json`, `pyproject.toml` / `requirements*.txt`, `composer.json`, `*.csproj` or the compose `image:`, and stops calling its variables unused. The run header says what it found: `also read by: Next.js, OpenAI SDK, postgres image`.
 
-Covered now: Next.js, Nuxt, Auth.js, Prisma, OpenAI, Anthropic, Google AI, AWS, Google Cloud / Firebase, Sentry, libpq (`PG*`), Vercel Postgres / KV / Blob, Upstash, dotenvx, Django, Laravel, ASP.NET Core, Docker Compose, and the postgres, mysql, mariadb, mongo, redis, rabbitmq, minio, pgadmin, keycloak, clickhouse, elasticsearch, mssql, grafana, mailpit and n8n images. The whole list is one readable file, [`src/profiles.js`](https://github.com/jutaru-dev/envsonar/blob/main/src/profiles.js); adding a stack is a three-line PR.
+Covered now: Next.js, Nuxt, Auth.js, Prisma, OpenAI, Anthropic, Google AI, AWS, Google Cloud / Firebase, Sentry, libpq (`PG*`), Vercel Postgres / KV / Blob, Upstash Redis and QStash, Vercel AI Gateway, dotenvx, Django, Laravel (with the keys of its unpublished default config) and Laravel Scout / Reverb / Sanctum, ASP.NET Core, Docker Compose, and the postgres, mysql, mariadb, mongo, redis, rabbitmq, minio, pgadmin, keycloak, clickhouse, elasticsearch, mssql, grafana, mailpit and n8n images. The whole list is one readable file, [`src/profiles.js`](https://github.com/jutaru-dev/envsonar/blob/main/src/profiles.js); adding a stack is a three-line PR.
 
 ### What it doesn't guess
 
 - **Dynamic reads** such as `process.env[name]` or `os.getenv(key)` can't be resolved statically. envsonar lists them with their locations (`1 dynamic read can't be checked: src/config.ts:12`) instead of silently skipping them.
-- Comments and docstrings are skipped, and so are writes such as `process.env.X = "1"` in a setup file. Tests (`test/`, `__tests__/`, `*.test.ts`, `test_*.py`, `*_test.go`, `*.Tests` projects) aren't scanned: they set and mock variables the app itself doesn't need. `--include-tests` scans them too.
-- It reads source with patterns, not a full parser per language. A read hidden behind your own wrapper (`getConfig("X")`) isn't seen. Add the key to `.env.example`, or skip it with `--ignore-key`.
+- Comments and docstrings are skipped, and so are writes such as `process.env.X = "1"` in a setup file. Tests (`test/`, `__tests__/`, `*.test.ts`, `test_*.py`, `*_test.go`, `*.Tests` projects) aren't scanned: they set and mock variables the app itself doesn't need. A documented key that only tests read still counts as used. `--include-tests` scans tests as app code.
+- It reads source with patterns, not a full parser per language. A documented key whose name appears as a string anywhere in the code (`oauth(Auth0Provider, "AUTH0_CLIENT_ID")`) isn't called unused, since some table or helper probably reads it. Something it still misses can go to `--ignore-key`.
+- In a monorepo (npm, yarn, pnpm or bun workspaces), run it per app. The workspace packages the app depends on, directly or through each other, are read too: a key `apps/web/.env.example` documents and only `packages/email` reads is used. The run header lists them: `workspace packages: ../../packages/email`.
+- A `.env.example` line commented out, `# LOG_LEVEL=info`, documents an optional key: it's not undocumented, and `.env` doesn't need it.
 - Kubernetes manifests, Terraform and CI workflow files aren't scanned yet.
 
 ## In CI
@@ -107,7 +110,7 @@ jobs:
 The action runs the check once and exposes `errors` and `warnings` counts as step outputs. Any other CI, or a pinned npm version:
 
 ```yaml
-      - run: npx @jutaru-dev/envsonar@0.2.2
+      - run: npx @jutaru-dev/envsonar@0.3.0
 ```
 
 On GitHub Actions the findings also become annotations on the lines that caused them: the `STRIPE_SECRET_KEY` error shows up right on `route.ts:3` in the pull request diff. Elsewhere use `--format github` to force it, or `--json` for your own tooling.
@@ -127,7 +130,7 @@ On GitHub Actions the findings also become annotations on the lines that caused 
 | `--no-code` | don't scan source, only compare `.env` with `.env.example` |
 | `--ignore <dir>` | skip a directory (repeatable). `node_modules`, build output (`bin`/`obj` next to a `.csproj`), virtualenvs, worktrees and plain dirs from `.gitignore` are skipped already |
 | `--include-tests` | also scan test files and directories |
-| `--ignore-key <KEY>` | skip a key; `PREFIX_*` works (repeatable). OS and CI variables (`PATH`, `CI`, `GITHUB_*`, …) are skipped already |
+| `--ignore-key <KEY>` | skip a key; `PREFIX_*` works (repeatable). OS, CI and platform variables (`PATH`, `CI`, `GITHUB_SHA`, `VERCEL_URL`, `HTTP_PROXY`, …) are skipped already and never reported; your own `GITHUB_CLIENT_ID` or `VERCEL_API_KEY` are checked |
 | `--strict` | warnings fail the run too |
 | `--json` | machine-readable report |
 | `--format <pretty\|github>` | `github` prints workflow annotations (automatic on GitHub Actions) |

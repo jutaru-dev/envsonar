@@ -76,7 +76,7 @@ function tree(files) {
 
 test("scanProject walks the tree and skips noise", () => {
   const dir = tree({
-    "src/db.ts": "process.env.DATABASE_URL\nprocess.env.NODE_ENV\nprocess.env.GITHUB_TOKEN",
+    "src/db.ts": "process.env.DATABASE_URL\nprocess.env.NODE_ENV\nprocess.env.GITHUB_SHA",
     "src/mail.py": 'os.getenv("SMTP_HOST")',
     "node_modules/lib/index.js": "process.env.FROM_DEPENDENCY",
     "dist/bundle.js": "process.env.FROM_BUILD",

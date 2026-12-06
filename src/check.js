@@ -64,7 +64,7 @@ export function check({ example, exampleFile, env = null, envFile = ".env", scan
     const exampleLower = new Set([...example.entries.keys()].map((k) => k.toLowerCase()));
     for (const [key, uses] of [...scan.usages].sort(([a], [b]) => a.localeCompare(b))) {
       const ci = uses.every((u) => u.ci);
-      if (example.entries.has(key) || (ci && exampleLower.has(key.toLowerCase()))) continue;
+      if (example.entries.has(key) || (ci && exampleLower.has(key.toLowerCase())) || example.commented?.has(key)) continue;
       const provided = scan.provided.get(key.toLowerCase());
       if (provided?.base && (ci || provided.key === key)) continue;
       const defaulted = uses.every((u) => u.optional);
@@ -122,7 +122,9 @@ export function check({ example, exampleFile, env = null, envFile = ".env", scan
 }
 
 /**
- * Does anything read this key: the code, a bound .NET config section, appsettings.json, or an SDK / framework / image?
+ * Does anything read this key: the code, its tests, a string naming it, a workspace package the app depends on,
+ * a bound .NET config section, appsettings.json,
+ * or an SDK / framework / image? Ignored keys (CI, platform, OS) count as read.
  *
  * @param {ScanResult} scan
  * @returns {(key: string) => boolean}
@@ -130,10 +132,10 @@ export function check({ example, exampleFile, env = null, envFile = ".env", scan
 function consumedBy(scan) {
   const ciKeys = new Set([...scan.usages].filter(([, uses]) => uses.some((u) => u.ci)).map(([k]) => k.toLowerCase()));
   const sections = [...scan.sections.keys()].map((p) => p.toLowerCase());
-  const implicit = keyMatcher(scan.implicit.flatMap((i) => i.keys));
+  const implicit = keyMatcher([...scan.implicit.flatMap((i) => i.keys), ...(scan.ignoreKeys ?? [])]);
   return (key) => {
     const lower = key.toLowerCase();
-    if (scan.usages.has(key) || ciKeys.has(lower) || implicit(key)) return true;
+    if (scan.usages.has(key) || ciKeys.has(lower) || implicit(key) || scan.testKeys?.has(key) || scan.mentions?.has(key) || scan.workspaceKeys?.has(key)) return true;
     if (sections.some((p) => lower.startsWith(p))) return true;
     return /(^|\/)appsettings[^/]*\.json$/i.test(scan.provided.get(lower)?.source ?? "");
   };

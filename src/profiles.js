@@ -50,6 +50,12 @@ export const PROFILES = [
   { source: "Vercel KV", markers: ["npm:@vercel/kv"], keys: ["KV_*"] },
   { source: "Vercel Blob", markers: ["npm:@vercel/blob"], keys: ["BLOB_READ_WRITE_TOKEN"] },
   { source: "Upstash Redis", markers: ["npm:@upstash/redis"], keys: ["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"] },
+  {
+    source: "Upstash QStash",
+    markers: ["npm:@upstash/qstash"],
+    keys: ["QSTASH_TOKEN", "QSTASH_URL", "QSTASH_CURRENT_SIGNING_KEY", "QSTASH_NEXT_SIGNING_KEY", "QSTASH_DEV"],
+  },
+  { source: "Vercel AI Gateway", markers: ["npm:ai", "npm:@ai-sdk/gateway"], keys: ["AI_GATEWAY_API_KEY"] },
   { source: "dotenvx", markers: ["npm:@dotenvx/dotenvx"], keys: ["DOTENV_*"] },
   { source: "Django", markers: ["py:django"], keys: ["DJANGO_SETTINGS_MODULE"] },
   {
@@ -58,8 +64,22 @@ export const PROFILES = [
     keys: [
       "APP_*", "LOG_*", "DB_*", "SESSION_*", "BROADCAST_*", "FILESYSTEM_*", "QUEUE_*", "CACHE_*", "MEMCACHED_*",
       "REDIS_*", "MAIL_*", "PUSHER_*", "VITE_*", "BCRYPT_ROUNDS", "PHP_CLI_SERVER_WORKERS",
+      // read by the framework's own config/*.php, which an app may not publish (Laravel 11+)
+      "AUTH_GUARD", "AUTH_MODEL", "AUTH_PASSWORD_BROKER", "AUTH_PASSWORD_RESET_TOKEN_TABLE", "AUTH_PASSWORD_TIMEOUT",
+      "HASH_DRIVER", "HASH_VERIFY", "BCRYPT_LIMIT", "ARGON_MEMORY", "ARGON_THREADS", "ARGON_TIME",
+      "DYNAMODB_CACHE_TABLE", "DYNAMODB_ENDPOINT", "MYSQL_ATTR_SSL_CA", "PAPERTRAIL_URL", "PAPERTRAIL_PORT",
+      "SQS_PREFIX", "SQS_QUEUE", "SQS_SUFFIX", "BEANSTALKD_QUEUE", "BEANSTALKD_QUEUE_HOST", "BEANSTALKD_QUEUE_RETRY_AFTER",
+      "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_DEFAULT_REGION", "POSTMARK_TOKEN", "RESEND_KEY",
+      "SLACK_BOT_USER_OAUTH_TOKEN", "SLACK_BOT_USER_DEFAULT_CHANNEL",
     ],
   },
+  {
+    source: "Laravel Scout",
+    markers: ["composer:laravel/scout"],
+    keys: ["SCOUT_*", "ALGOLIA_APP_ID", "ALGOLIA_SECRET", "MEILISEARCH_HOST", "MEILISEARCH_KEY", "TYPESENSE_*", "TURBOPUFFER_*"],
+  },
+  { source: "Laravel Reverb", markers: ["composer:laravel/reverb"], keys: ["REVERB_*"] },
+  { source: "Laravel Sanctum", markers: ["composer:laravel/sanctum"], keys: ["SANCTUM_STATEFUL_DOMAINS", "SANCTUM_TOKEN_PREFIX"] },
   { source: "ASP.NET Core", markers: ["dotnet"], keys: ["ASPNETCORE_*", "DOTNET_*", "Logging__*", "Kestrel__*", "AllowedHosts", "Serilog__*"] },
   { source: "Docker Compose", markers: ["compose"], keys: ["COMPOSE_*", "DOCKER_*"] },
   { source: "postgres image", markers: ["image:postgres", "image:postgis", "image:postgresql"], keys: ["POSTGRES_*", "PGDATA"] },
