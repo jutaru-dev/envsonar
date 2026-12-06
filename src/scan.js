@@ -163,7 +163,37 @@ function readsVia(text, alias, sink, lang) {
     { re: re(String.raw`(?<![\w$.])${n}\.(?:get|setdefault|pop)\(\s*${Q}${K}${QS}`), call: true },
   ];
   if (lang === "js") patterns.push({ re: re(String.raw`(?<![\w$.])${n}\.${K}\b(?!\s*\()`), member: true });
-  applyPatterns(text, patterns, sink);
+  // a short alias such as `env` also shows up in strings: "env.ts" is not a read of `ts`
+  const strings = lang === "js" ? stringRanges(text) : [];
+  applyPatterns(text, patterns, sink, (at) => strings.some(([a, b]) => a <= at && at < b));
+}
+
+/**
+ * Ranges of JS string literal contents; `${...}` inside a template literal is code, so it's left out.
+ *
+ * @param {string} text
+ * @returns {[number, number][]}
+ */
+function stringRanges(text) {
+  /** @type {[number, number][]} */
+  const ranges = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch !== "'" && ch !== '"' && ch !== "`") continue;
+    let start = i + 1;
+    let j = start;
+    while (j < text.length && text[j] !== ch && (ch === "`" || text[j] !== "\n")) {
+      if (text[j] === "\\") j += 2;
+      else if (ch === "`" && text.startsWith("${", j)) {
+        ranges.push([start, j]);
+        j = matching(text, j + 1, "{", "}") + 1;
+        start = j;
+      } else j++;
+    }
+    ranges.push([start, j]);
+    i = j;
+  }
+  return ranges;
 }
 
 /** @param {string} text @param {Sink} sink */
@@ -306,12 +336,12 @@ const PLACEHOLDER = /^(?:""|string\.Empty|String\.Empty|null!?|default!?)$/;
 const OPTION_BINDINGS = [
   re(String.raw`\bConfigure<(?<cls>\w+)>\([^;]*?\bGet(?:Required)?Section\(\s*${sectionArg("")}\s*\)`),
   re(String.raw`\bGet(?:Required)?Section\(\s*${sectionArg("")}\s*\)\s*\.\s*Get<(?<cls>\w+)>`),
-  re(String.raw`\bAddOptions<(?<cls>\w+)>\(\s*\)[^;]*?\.\s*(?:BindConfiguration\(\s*${sectionArg("")}|Bind\([^;]*?\bGet(?:Required)?Section\(\s*${sectionArg("2")})`),
+  re(String.raw`\bAddOptions(?:WithValidateOnStart)?<(?<cls>\w+)>\(\s*\)[^;]*?\.\s*(?:BindConfiguration\(\s*${sectionArg("")}|Bind\([^;]*?\bGet(?:Required)?Section\(\s*${sectionArg("2")})`),
 ];
 
 /**
  * The options pattern: `Configure<JwtOptions>(config.GetSection("Jwt"))`, `GetSection("Jwt").Get<JwtOptions>()`,
- * `AddOptions<JwtOptions>().BindConfiguration("Jwt")` read every property of JwtOptions as `Jwt__<Property>`.
+ * `AddOptions<JwtOptions>().BindConfiguration("Jwt")` (or `AddOptionsWithValidateOnStart`) read every property of JwtOptions as `Jwt__<Property>`.
  * Bindings and classes usually live in different files; scanProject matches them up.
  *
  * @param {string} text
@@ -326,29 +356,74 @@ function optionsPattern(text, sink) {
       sink.bind(path ? { cls: g.cls, line, section: netKey(path) } : { cls: g.cls, line, sectionOf: g.owner ?? g.owner2 });
     }
   }
-  const classes = [...text.matchAll(/\b(?:class|record)\s+(\w+)/g)];
-  for (let c = 0; c < classes.length; c++) {
-    const begin = classes[c].index ?? 0;
-    const body = text.slice(begin, classes[c + 1]?.index ?? text.length);
+  /** @type {{ name: string, open: number, close: number, props: OptionProp[], sectionName?: string }[]} */
+  const classes = [];
+  for (const m of text.matchAll(/\b(?:class|record)\s+(\w+)/g)) {
+    const begin = m.index ?? 0;
+    let at = begin + m[0].length;
     /** @type {OptionProp[]} */
     const props = [];
-    for (const m of body.matchAll(/(?<attrs>(?:\[[^\]]*\]\s*)*)\bpublic\s+(?<req>required\s+)?(?<type>[\w.?]+)\s+(?<name>[A-Z]\w*)\s*\{\s*get;\s*(?:set|init);\s*\}(?:\s*=\s*(?<init>[^;]+);)?/g)) {
-      const g = m.groups ?? {};
-      if (!SIMPLE_TYPE.test(g.type)) continue; // nested option classes and collections aren't followed
-      const init = g.init?.trim();
-      const required = Boolean(g.req) || /\bRequired\b/.test(g.attrs);
-      const optional = !required && (g.type.endsWith("?") || VALUE_TYPE.test(g.type) || (init !== undefined && !PLACEHOLDER.test(init)));
-      props.push({ name: g.name, line: sink.lineAt(begin + (m.index ?? 0) + g.attrs.length), optional });
-    }
     // positional records: record JwtOptions(string Key, int Ttl = 60)
-    const positional = /^record\s+\w+\s*\(([^)]*)\)/.exec(body);
-    for (const param of positional?.[1].split(",") ?? []) {
-      const pm = /^\s*(?:\[[^\]]*\]\s*)*([\w.?]+)\s+([A-Z]\w*)\s*(=\s*.+)?$/.exec(param);
-      if (pm && SIMPLE_TYPE.test(pm[1])) props.push({ name: pm[2], line: sink.lineAt(begin), optional: Boolean(pm[3]) || pm[1].endsWith("?") });
+    if (/^\s*\(/.test(text.slice(at, at + 40))) {
+      const params = text.indexOf("(", at);
+      const end = matching(text, params, "(", ")");
+      for (const param of text.slice(params + 1, end).split(",")) {
+        const pm = /^\s*(?:\[[^\]]*\]\s*)*([\w.?]+)\s+([A-Z]\w*)\s*(=\s*.+)?$/.exec(param.replace(/\s+/g, " "));
+        if (pm && SIMPLE_TYPE.test(pm[1])) props.push({ name: pm[2], line: sink.lineAt(begin), optional: Boolean(pm[3]) || pm[1].endsWith("?") });
+      }
+      at = end + 1;
     }
-    const sectionName = /\bconst\s+string\s+SectionName\s*=\s*"([^"]+)"/.exec(body)?.[1];
-    if (props.length || sectionName) sink.optionClass(classes[c][1], { props, ...(sectionName ? { sectionName: netKey(sectionName) } : {}) });
+    const brace = /[{;]/.exec(text.slice(at));
+    const open = brace?.[0] === "{" ? at + brace.index : -1;
+    const close = open >= 0 ? matching(text, open, "{", "}") : -1;
+    classes.push({ name: m[1], open, close, props });
   }
+  /** the innermost class whose body holds `pos` */
+  const owner = (/** @type {number} */ pos) => {
+    let best;
+    for (const c of classes) if (c.open < pos && pos < c.close && (!best || c.open > best.open)) best = c;
+    return best;
+  };
+  for (const m of text.matchAll(/(?<attrs>(?:\[[^\]]*\]\s*)*)\bpublic\s+(?<req>required\s+)?(?<type>[\w.?]+)\s+(?<name>[A-Z]\w*)\s*\{\s*get;\s*(?:set|init);\s*\}(?:\s*=\s*(?<init>[^;]+);)?/g)) {
+    const g = m.groups ?? {};
+    if (!SIMPLE_TYPE.test(g.type)) continue; // nested option classes and collections aren't followed
+    const pos = (m.index ?? 0) + g.attrs.length;
+    const cls = owner(pos);
+    if (!cls) continue;
+    const init = g.init?.trim();
+    const required = Boolean(g.req) || /\bRequired\b/.test(g.attrs);
+    const optional = !required && (g.type.endsWith("?") || VALUE_TYPE.test(g.type) || (init !== undefined && !PLACEHOLDER.test(init)));
+    cls.props.push({ name: g.name, line: sink.lineAt(pos), optional });
+  }
+  for (const m of text.matchAll(/\bconst\s+string\s+SectionName\s*=\s*"([^"]+)"/g)) {
+    const cls = owner(m.index ?? 0);
+    if (cls) cls.sectionName = netKey(m[1]);
+  }
+  for (const c of classes) {
+    if (c.props.length || c.sectionName) sink.optionClass(c.name, { props: c.props, ...(c.sectionName ? { sectionName: c.sectionName } : {}) });
+  }
+}
+
+/**
+ * Index of the bracket that closes the one at `from`, skipping quoted strings; the end of the text if unbalanced.
+ *
+ * @param {string} text
+ * @param {number} from
+ * @param {string} open
+ * @param {string} close
+ */
+function matching(text, from, open, close) {
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== ch && text[j] !== "\n") j += text[j] === "\\" ? 2 : 1;
+      i = j;
+    } else if (ch === open) depth++;
+    else if (ch === close && --depth === 0) return i;
+  }
+  return text.length;
 }
 
 /** Struct tags of caarlos0/env and kelseyhightower/envconfig: `env:"PORT" envDefault:"3000"`. @param {string} text @param {Sink} sink */
@@ -506,12 +581,13 @@ export function keyMatcher(patterns) {
  * @param {string} text
  * @param {Pattern[]} patterns
  * @param {Sink} sink
+ * @param {(index: number) => boolean} [skip] matches starting where this is true are ignored
  */
-function applyPatterns(text, patterns, sink) {
+function applyPatterns(text, patterns, sink, skip) {
   for (const p of patterns) {
     for (const m of text.matchAll(p.re)) {
       const key = m.groups?.key;
-      if (!key) continue;
+      if (!key || skip?.(m.index ?? 0)) continue;
       const end = (m.index ?? 0) + m[0].length;
       const after = text.slice(end, end + 40);
       const def = m.groups?.def;

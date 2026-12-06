@@ -263,3 +263,38 @@ test("tests are skipped unless asked; bin/ only next to a .NET project; anchored
   assert.deepEqual([...scanProject(dir).usages.keys()].sort(), ["A", "BIN_KEY", "NESTED"]);
   assert.deepEqual([...scanProject(dir, { includeTests: true }).usages.keys()].sort(), ["A", "BIN_KEY", "NESTED", "T", "T2", "T3", "T4"]);
 });
+
+test(".NET 8 AddOptionsWithValidateOnStart binds like AddOptions", () => {
+  const files = {
+    "Api.csproj": "<Project />",
+    "Program.cs": 'builder.Services.AddOptionsWithValidateOnStart<JwtOptions>().BindConfiguration("Jwt");',
+    "JwtOptions.cs": 'public class JwtOptions { public string Key { get; set; } = ""; }',
+  };
+  assert.deepEqual([...scanProject(tree(files)).usages.keys()], ["Jwt__Key"]);
+});
+
+test(".NET options: a nested class doesn't steal the outer class's properties", () => {
+  const files = {
+    "Api.csproj": "<Project />",
+    "Program.cs": 'services.Configure<SmtpOptions>(config.GetSection("Smtp"));',
+    "SmtpOptions.cs": [
+      "public class SmtpOptions",
+      "{",
+      "    public class RetryOptions",
+      "    {",
+      "        public int Count { get; set; }",
+      "    }",
+      '    public const string Greeting = "{ not a brace }";',
+      '    public string Host { get; set; } = "";',
+      "}",
+    ].join("\n"),
+  };
+  const scan = scanProject(tree(files));
+  assert.deepEqual([...scan.usages.keys()], ["Smtp__Host"]);
+  assert.equal(scan.usages.get("Smtp__Host")?.[0].line, 8);
+});
+
+test("an env alias inside a string is not a read; inside ${} it is", () => {
+  const src = 'const env = process.env;\nconst file = "env.ts";\nconst note = `see env.md`;\nconst url = `${env.API_URL}/x`;\nenv.REAL';
+  assert.deepEqual(keys(src, "config.ts"), ["API_URL", "REAL"]);
+});

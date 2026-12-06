@@ -1,6 +1,6 @@
 {
   "name": "@jutaru-dev/envsonar",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Catches env vars your code reads but .env.example forgot — and knows which ones .NET config, pydantic, Prisma, compose and SDKs read for you. Zero dependencies, never prints a value.",
   "type": "module",
   "bin": {
