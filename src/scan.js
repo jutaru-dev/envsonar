@@ -247,6 +247,7 @@ function jsExtra(text, sink) {
     sink.add(m[3], sink.lineAt(m.index ?? 0), { optional });
   }
   wrappers(text, sink, "js");
+  envClasses(text, sink);
 
   // envalid: cleanEnv(process.env, { PORT: port({ default: 3000 }) })
   if (/\bcleanEnv\s*\(/.test(text)) {
@@ -275,6 +276,33 @@ function pyExtra(text, sink) {
   }
   pydanticSettings(text, sink);
   wrappers(text, sink, "py");
+}
+
+/**
+ * class-validator env classes, the NestJS docs' `class EnvironmentVariables` or twenty's `class ConfigVariables`:
+ * every UPPER_SNAKE field is a key, optional with `?`, a default value, `@IsOptional()` or `@ValidateIf()` (needed
+ * only while a feature is on). Only classes named as env
+ * config count, so `readonly MAX_RETRIES = 3` in a service class stays a constant.
+ *
+ * @param {string} text
+ * @param {Sink} sink
+ */
+function envClasses(text, sink) {
+  for (const m of text.matchAll(/\bclass\s+(\w*(?:ConfigVariables|EnvironmentVariables|EnvVariables|EnvVars|EnvConfig|EnvSchema))\b[^{;]{0,200}\{/g)) {
+    const open = (m.index ?? 0) + m[0].length - 1;
+    const body = text.slice(open + 1, matching(text, open, "{", "}"));
+    const indents = body.split("\n").filter((l) => l.trim()).map((l) => l.length - l.trimStart().length);
+    if (!indents.length) continue;
+    const member = Math.min(...indents);
+    let prev = 0;
+    for (const f of body.matchAll(/^([ \t]*)(?:(?:public|readonly|declare)\s+)*([A-Z][A-Z0-9_]*)\s*([?!])?\s*(?::[^=;\n]+)?(=|;|$)/gm)) {
+      if (f[1].length !== member) continue;
+      const decorators = body.slice(prev, f.index);
+      prev = (f.index ?? 0) + f[0].length;
+      const optional = f[3] === "?" || f[4] === "=" || /@(?:IsOptional|ValidateIf)\s*\(/.test(decorators);
+      sink.add(f[2], sink.lineAt(open + 1 + (f.index ?? 0)), { optional, schema: true });
+    }
+  }
 }
 
 /** `)` then `?? x` / `|| x` / `or x`: the value read just before has a fallback */
@@ -792,7 +820,7 @@ export function extractFile(text, file) {
     .filter((f) => f.schema || !fromSchema.has(f.key))
     .map(({ key, line, optional, ci }) => ({ key, line, ...(optional || (laravelConfig && LARAVEL_KEYS(key)) ? { optional: true } : {}), ...(ci ? { ci } : {}) }))
     .sort((a, b) => a.line - b.line);
-  return { found: result, sections, dynamic, provided, markers, bindings, optionClasses, wrappers: wrapperDefs, calls, mentions };
+  return { found: result, sections, dynamic, provided, markers, bindings, optionClasses, wrappers: wrapperDefs, calls, mentions, schemaKeys: [...fromSchema] };
 }
 
 /**
@@ -835,6 +863,8 @@ export function scanProject(root, options = {}) {
   const wrapperDefs = [];
   /** @type {(KeyCall & { file: string, test: boolean })[]} */
   const calls = [];
+  /** @type {Map<string, string[]>} key → files of the env schemas (zod, envalid, env classes) that define it */
+  const schemaFiles = new Map();
 
   /** @param {Map<string, Usage[]>} map @param {string} key @param {Usage} usage */
   const push = (map, key, usage) => {
@@ -873,6 +903,7 @@ export function scanProject(root, options = {}) {
       }
       result.files++;
       for (const { key, line, ...flags } of r.found) if (!ignored(key)) push(result.usages, key, { file: rel, line, ...flags });
+      for (const key of r.schemaKeys) schemaFiles.set(key, [...(schemaFiles.get(key) ?? []), rel]);
       for (const { key, line } of r.sections) push(result.sections, key, { file: rel, line });
       for (const { expr, line } of r.dynamic) result.dynamic.push({ file: rel, line, expr });
       for (const p of r.provided) provide(result.provided, p);
@@ -909,6 +940,13 @@ export function scanProject(root, options = {}) {
   const helperLines = new Map();
   for (const w of wrapperDefs) if (helpers.has(w.name)) helperLines.set(w.file, [...(helperLines.get(w.file) ?? []), [w.line, w.endLine]]);
   result.dynamic = result.dynamic.filter((d) => !helperLines.get(d.file)?.some(([a, b]) => a <= d.line && d.line <= b));
+
+  // an env schema decides a key's optionality for the whole project: `configService.get("PORT")` elsewhere
+  // reads a value the schema already defaulted
+  for (const [key, files] of schemaFiles) {
+    const uses = result.usages.get(key);
+    if (uses) result.usages.set(key, uses.filter((u) => files.includes(u.file)));
+  }
 
   // options classes bound to a section: every property is a key under it
   for (const b of bindings) {

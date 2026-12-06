@@ -62,7 +62,7 @@ Errors fail the run; `--strict` makes warnings fail too. Reports contain key nam
 | Stack | Reads it picks up |
 | --- | --- |
 | **JS / TS** | `process.env.X`, `process.env["X"]`, `import.meta.env.X`, `Bun.env`, `Deno.env.get`, `const { X, Y = 1 } = process.env`, `const env = process.env; env.X`; **NestJS** `configService.get("X", default)` / `getOrThrow("X")` |
-| **env schemas** | zod objects passed to `parse(process.env)`, `@t3-oss/env` `createEnv`, envalid `cleanEnv`, also when a formatter wraps them over several lines; `.default()` / `.optional()` count as fallbacks, `runtimeEnv` doesn't override them |
+| **env schemas** | zod objects passed to `parse(process.env)`, `@t3-oss/env` `createEnv`, envalid `cleanEnv`, also when a formatter wraps them over several lines; `.default()` / `.optional()` count as fallbacks, `runtimeEnv` doesn't override them; class-validator env classes (`class EnvironmentVariables`, `class ConfigVariables`), where `?`, a default value, `@IsOptional()` or `@ValidateIf()` make a field optional. A schema decides for the whole project: `configService.get("PORT")` elsewhere doesn't make a defaulted key required |
 | **SvelteKit · Vite** | `import { X } from "$env/static/private"`, `$env/dynamic`, `%VITE_X%` in `index.html` |
 | **ASP.NET Core** | `config["Jwt:Key"]` → `Jwt__Key`, `GetValue<T>()`, `GetConnectionString("Db")` → `ConnectionStrings__Db`; options classes bound with `Configure<JwtOptions>(GetSection("Jwt"))`, `GetSection("Jwt").Get<T>()` or `AddOptions<T>()` / `AddOptionsWithValidateOnStart<T>()` + `BindConfiguration("Jwt")` → one key per property, required unless it has a real default; keys with a value in `appsettings.json` don't need a `.env` entry (`appsettings.Development.json` doesn't count, production won't have it); names match case-insensitively, as .NET does |
 | **Python** | `os.getenv`, `os.environ[...]`, `.get` / `.setdefault`, aliases such as `env = dict(os.environ)`; **pydantic-settings** fields with `env_prefix`, `alias` and `AliasChoices`, including mixins that inherit another settings class |
@@ -110,7 +110,7 @@ jobs:
 The action runs the check once and exposes `errors` and `warnings` counts as step outputs. Any other CI, or a pinned npm version:
 
 ```yaml
-      - run: npx @jutaru-dev/envsonar@0.3.0
+      - run: npx @jutaru-dev/envsonar@0.3.1
 ```
 
 On GitHub Actions the findings also become annotations on the lines that caused them: the `STRIPE_SECRET_KEY` error shows up right on `route.ts:3` in the pull request diff. Elsewhere use `--format github` to force it, or `--json` for your own tooling.

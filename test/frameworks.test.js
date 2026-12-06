@@ -455,3 +455,37 @@ test("only the interpreter's own PYTHON variables are ignored", () => {
   const files = { "app.py": 'os.environ["PYTHONUNBUFFERED"]\nos.environ["PYTHON_SANDBOX_URL"]' };
   assert.deepEqual(findings(files, ""), ["undocumented PYTHON_SANDBOX_URL"]);
 });
+
+test("class-validator env classes: fields are keys, defaults and @IsOptional make them optional project-wide", () => {
+  const files = {
+    "src/config/config-variables.ts": [
+      "export class ConfigVariables {",
+      "  @ConfigVariablesMetadata({",
+      "    group: ConfigVariablesGroup.SERVER_CONFIG,",
+      "    description: 'Reserved subdomains',",
+      "  })",
+      "  @IsOptional()",
+      "  ADDITIONAL_RESERVED_SUBDOMAINS: string[];",
+      "",
+      "  @IsString()",
+      "  APP_SECRET: string;",
+      "",
+      "  @ValidateIf((env) => env.IS_BILLING_ENABLED === true)",
+      "  BILLING_STRIPE_API_KEY: string;",
+      "",
+      "  LOGGER_IS_BUFFER_ENABLED = true;",
+      "  CALENDAR_BOOKING_PAGE_ID?: string;",
+      "}",
+    ].join("\n"),
+    "src/domain.service.ts": "this.twentyConfigService.get('ADDITIONAL_RESERVED_SUBDOMAINS'); this.twentyConfigService.get('APP_SECRET');",
+    "src/retry.service.ts": "export class RetryService {\n  readonly MAX_RETRIES = 3;\n}",
+  };
+  const scan = scanProject(tree(files));
+  const got = [...scan.usages].map(([k, u]) => `${k}${u.every((x) => x.optional) ? "?" : ""}`).sort();
+  assert.deepEqual(got, ["ADDITIONAL_RESERVED_SUBDOMAINS?", "APP_SECRET", "BILLING_STRIPE_API_KEY?", "CALENDAR_BOOKING_PAGE_ID?", "LOGGER_IS_BUFFER_ENABLED?"]);
+});
+
+test("NestJS docs' EnvironmentVariables class", () => {
+  const src = "class EnvironmentVariables {\n  @IsEnum(Environment)\n  NODE_ENV: Environment;\n\n  @IsNumber()\n  @Min(0)\n  PORT: number;\n}";
+  assert.deepEqual(keys(src, "env.validation.ts"), ["NODE_ENV", "PORT"]);
+});
