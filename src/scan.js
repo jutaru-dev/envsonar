@@ -520,14 +520,14 @@ function optionsPattern(text, sink) {
     for (const c of classes) if (c.open < pos && pos < c.close && (!best || c.open > best.open)) best = c;
     return best;
   };
-  for (const m of text.matchAll(/(?<attrs>(?:\[[^\]]*\]\s*)*)\bpublic\s+(?<req>required\s+)?(?<type>[\w.?]+)\s+(?<name>[A-Z]\w*)\s*\{\s*get;\s*(?:set|init);\s*\}(?:\s*=\s*(?<init>[^;]+);)?/g)) {
+  for (const m of text.matchAll(/\bpublic\s+(?<req>required\s+)?(?<type>[\w.?]+)\s+(?<name>[A-Z]\w*)\s*\{\s*get;\s*(?:set|init);\s*\}(?:\s*=\s*(?<init>[^;]+);)?/g)) {
     const g = m.groups ?? {};
     if (!SIMPLE_TYPE.test(g.type)) continue; // nested option classes and collections aren't followed
-    const pos = (m.index ?? 0) + g.attrs.length;
+    const pos = m.index ?? 0;
     const cls = owner(pos);
     if (!cls) continue;
     const init = g.init?.trim();
-    const required = Boolean(g.req) || /\bRequired\b/.test(g.attrs);
+    const required = Boolean(g.req) || /\bRequired\b/.test(attributesBefore(text, pos));
     const optional = !required && (g.type.endsWith("?") || VALUE_TYPE.test(g.type) || (init !== undefined && !PLACEHOLDER.test(init)));
     cls.props.push({ name: g.name, line: sink.lineAt(pos), optional });
   }
@@ -538,6 +538,27 @@ function optionsPattern(text, sink) {
   for (const c of classes) {
     if (c.props.length || c.sectionName) sink.optionClass(c.name, { props: c.props, ...(c.sectionName ? { sectionName: c.sectionName } : {}) });
   }
+}
+
+/**
+ * The C# attributes right before `pos`: `[Required]\n[Range(1, 5)]\n`. Read backwards one `[...]` at a time:
+ * a regex that tries `(?:\[[^\]]*\]\s*)*` at every `[` is quadratic on a run of brackets.
+ *
+ * @param {string} text
+ * @param {number} pos
+ */
+function attributesBefore(text, pos) {
+  let start = pos;
+  let lineStart = Infinity; // the newline before the current line, found again only on moving up a line
+  for (let i = pos; ; ) {
+    while (i > 0 && /\s/.test(text[i - 1])) i--;
+    if (text[i - 1] !== "]") break;
+    if (i - 1 <= lineStart) lineStart = text.lastIndexOf("\n", i - 1);
+    const open = text.lastIndexOf("[", i - 2);
+    if (open < 0 || open < lineStart) break; // an attribute sits on one line
+    start = i = open;
+  }
+  return text.slice(start, pos);
 }
 
 /**
@@ -580,7 +601,8 @@ function goExtra(text, sink) {
  */
 function composeExtra(text, sink, file) {
   sink.mark("compose");
-  for (const m of text.matchAll(/^\s*image:\s*["']?([^\s"'#]+)/gm)) {
+  // [ \t]*, not \s*: with the m flag \s* would run over every following blank line, quadratic on a file of blank lines
+  for (const m of text.matchAll(/^[ \t]*image:[ \t]*["']?([^\s"'#]+)/gm)) {
     const name = m[1].split("/").pop()?.split(/[:@]/)[0];
     if (name) sink.mark(`image:${name.toLowerCase()}`);
   }
@@ -1190,7 +1212,7 @@ function pythonDeps(text) {
   /** @type {Set<string>} */
   const names = new Set();
   for (const m of text.matchAll(/^[ \t]*([A-Za-z0-9][A-Za-z0-9._-]*)/gm)) names.add(m[1]);
-  for (const m of text.matchAll(/["']([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(?:[<>=!~;@][^"']*)?["']/g)) names.add(m[1]);
+  for (const m of text.matchAll(/["']([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]\n]*\])?\s*(?:[<>=!~;@][^"'\n]*)?["']/g)) names.add(m[1]);
   return [...names].map((n) => n.toLowerCase().replace(/[._]/g, "-"));
 }
 

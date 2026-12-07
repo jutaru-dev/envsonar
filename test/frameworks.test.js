@@ -316,6 +316,41 @@ test(".NET options classes: properties of a bound class are keys", () => {
   assert.deepEqual(findings(files, "").filter((f) => !f.startsWith("defaulted")), ["undocumented Cache__Url", "undocumented Jwt__Key", "undocumented Smtp__Host"]);
 });
 
+test(".NET options: [Required] on the lines above a property makes it required, however many attributes", () => {
+  const files = {
+    "Program.cs": 'builder.Services.Configure<QueueOptions>(builder.Configuration.GetSection("Queue"));',
+    "QueueOptions.cs": [
+      "public class QueueOptions",
+      "{",
+      "    [Required]",
+      "    [Range(1, 50)]",
+      "    public int Workers { get; set; }",
+      '    [Range(1, 5)] [Display(Name = "Retries")] public int Retries { get; set; }',
+      "    [Required, Url] public string Url { get; set; } = \"http://localhost\";",
+      "}",
+    ].join("\n"),
+  };
+  const scan = scanProject(tree(files));
+  const got = [...scan.usages].map(([k, u]) => `${k}${u.every((x) => x.optional) ? "?" : ""}`).sort();
+  assert.deepEqual(got, ["Queue__Retries?", "Queue__Url", "Queue__Workers"]);
+});
+
+test("pathological files are scanned in linear time: a run of [ in C#, blank lines in compose", () => {
+  const big = 400_000;
+  const cases = [
+    ["a.cs", "[".repeat(big)],
+    ["a.cs", "class A {\n" + "[]".repeat(big / 2) + "public string X { get; set; }\n}"],
+    ["docker-compose.yml", "\n".repeat(big)],
+    ["pyproject.toml", '"a['.repeat(big / 3)],
+  ];
+  for (const [file, text] of cases) {
+    const start = performance.now();
+    extractFile(text, file);
+    // quadratic code took 15 s and more here; linear takes a few ms
+    assert.ok(performance.now() - start < 1500, `${file} took ${Math.round(performance.now() - start)} ms`);
+  }
+});
+
 test("appsettings.Development.json doesn't excuse a missing .env.example entry", () => {
   const files = {
     "Api.csproj": "<Project />",
