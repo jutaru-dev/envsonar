@@ -147,9 +147,13 @@ export function run(argv, io) {
   if (opt.fix) {
     const added = findings.filter((f) => f.code === "undocumented" || f.code === "defaulted");
     if (added.length) {
-      appendFileSync(examplePath, fixText(added, !exampleText?.trim()));
+      try {
+        appendFileSync(examplePath, fixText(added, !exampleText?.trim()));
+        exampleText = readFileSync(examplePath, "utf8");
+      } catch (e) {
+        return fail(io, `cannot write ${display(exampleName)} (${/** @type {NodeJS.ErrnoException} */ (e).code ?? "unknown error"})`);
+      }
       io.out(`${paint.green("✓")} added ${plural(added.length, "key")} to ${display(exampleName)}: ${added.map((f) => f.key).join(", ")}`);
-      exampleText = readFileSync(examplePath, "utf8");
       all = runCheck(parseEnv(exampleText));
       findings = shown(all);
     } else {
@@ -167,7 +171,8 @@ export function run(argv, io) {
 
   if (opt.json) {
     const dynamic = (scan?.dynamic ?? []).map((d) => ({ ...d, file: display(d.file) }));
-    const report = { ok: errors === 0, errors, warnings, scannedFiles: files, frameworks, workspaces, hiddenDefaulted, findings, dynamic };
+    const skipped = (scan?.skipped ?? []).map((s) => ({ ...s, file: display(s.file) }));
+    const report = { ok: errors === 0, errors, warnings, scannedFiles: files, frameworks, workspaces, hiddenDefaulted, findings, dynamic, skipped };
     io.out(JSON.stringify(report, null, 2));
     return errors ? 1 : 0;
   }
@@ -179,6 +184,7 @@ export function run(argv, io) {
       const where = `file=${escapeProperty(f.file)}${f.line ? `,line=${f.line}` : ""}`;
       io.out(`::${level} ${where},title=${escapeProperty(`envsonar ${f.code}`)}::${escapeData(`${f.key ? `${f.key} ` : ""}${f.message}`)}`);
     }
+    if (scan?.skipped.length) io.out(`::warning title=${escapeProperty("envsonar skipped files")}::${escapeData(skippedNote(scan.skipped, display))}`);
   }
 
   const header = scan
@@ -188,6 +194,7 @@ export function run(argv, io) {
   if (frameworks.length) io.out(paint.dim(`also read by: ${frameworks.join(", ")}`));
   if (workspaces.length) io.out(paint.dim(`workspace packages: ${workspaces.join(", ")}`));
   const notes = () => {
+    if (scan?.skipped.length) io.out(paint.yellow(skippedNote(scan.skipped, display)));
     if (hiddenDefaulted) io.out(paint.dim(`${plural(hiddenDefaulted, "key")} with a default in code not in ${display(exampleName)} — show with --optional`));
     if (scan?.dynamic.length) {
       const where = scan.dynamic.slice(0, 3).map((d) => `${display(d.file)}:${d.line}`).join(", ");
@@ -243,6 +250,7 @@ function list(scan, json, paint, io, display) {
   }
   for (const [prefix, uses] of scan.sections) io.out(`  ${paint.bold(`${prefix}*`.padEnd(width))}  ${paint.dim(`${display(uses[0].file)}:${uses[0].line}  section`)}`);
   for (const d of scan.dynamic) io.out(`  ${paint.yellow("?")} ${paint.dim(`${d.expr}  ${display(d.file)}:${d.line}  dynamic, not checked`)}`);
+  if (scan.skipped.length) io.out(paint.yellow(skippedNote(scan.skipped, display)));
   return 0;
 }
 
@@ -313,8 +321,19 @@ export const escapeData = (s) => s.replace(/%/g, "%25").replace(/\r/g, "%0D").re
 /** A workflow command property (`file=`, `title=`): `,` and `:` would end or split it. @param {string} s */
 export const escapeProperty = (s) => escapeData(s).replace(/:/g, "%3A").replace(/,/g, "%2C");
 
+/**
+ * "not scanned: 2 files — dist/bundle.js (over 2 MB), secret.py (unreadable)", so a clean run can't hide them
+ *
+ * @param {import("./scan.js").SkippedFile[]} skipped
+ * @param {(p: string) => string} display
+ */
+function skippedNote(skipped, display) {
+  const what = skipped.slice(0, 3).map((s) => `${display(s.file)} (${s.reason === "too big" ? "over 2 MB" : "unreadable"})`);
+  return `not scanned: ${plural(skipped.length, "file")} — ${what.join(", ")}${skipped.length > 3 ? ", …" : ""}`;
+}
+
 /** @param {number} n @param {string} word */
-const plural =(n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** @param {boolean} on */
 function painter(on) {

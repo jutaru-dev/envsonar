@@ -27,7 +27,10 @@ import { PROFILES } from "./profiles.js";
  *   ignoreKeys: string[],
  *   workspaceKeys: Set<string>,
  *   workspaces: string[],
+ *   skipped: SkippedFile[],
  * }} ScanResult
+ * @typedef {{ file: string, reason: "unreadable" | "too big" }} SkippedFile
+ *   a source file left out of the scan; the CLI says so, so a pass can't hide it
  *   workspaceKeys — keys read by the monorepo packages this app depends on (`@dub/email` reading SMTP_HOST):
  *   they make a documented key "used"; workspaces — those packages' directories, relative to the scanned root
  *   testKeys — keys read only by skipped test code: they make a documented key "used", never "undocumented"
@@ -737,6 +740,32 @@ export const DEFAULT_IGNORE_KEYS = [
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
+/**
+ * A source file's text, or null when it's left out: over MAX_FILE_BYTES (generated or vendored) or unreadable.
+ * Either is recorded in `skipped`. UTF-16 with a BOM (PowerShell's Out-File, some Windows editors) is decoded.
+ *
+ * @param {string} full
+ * @param {string} rel
+ * @param {SkippedFile[]} skipped
+ * @returns {string | null}
+ */
+function readSource(full, rel, skipped) {
+  let bytes;
+  try {
+    if (statSync(full).size > MAX_FILE_BYTES) {
+      skipped.push({ file: rel, reason: "too big" });
+      return null;
+    }
+    bytes = readFileSync(full);
+  } catch {
+    skipped.push({ file: rel, reason: "unreadable" });
+    return null;
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString("utf16le");
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return Buffer.from(bytes.subarray(2, bytes.length - (bytes.length % 2))).swap16().toString("utf16le");
+  return bytes.toString("utf8");
+}
+
 /** Test code sets and mocks variables; it isn't what the app needs at runtime. `--include-tests` scans it anyway. */
 export const TEST_DIRS = ["test", "tests", "__tests__", "__mocks__", "spec", "specs", "e2e", "cypress", ".storybook"];
 const TEST_PROJECT = /\.Tests?$/; // .NET test projects: Api.Tests
@@ -908,7 +937,20 @@ export function scanProject(root, options = {}) {
   const ignoreKeys = [...DEFAULT_IGNORE_KEYS, ...(options.ignoreKeys ?? [])];
   const ignored = keyMatcher(ignoreKeys);
   /** @type {ScanResult} */
-  const result = { files: 0, usages: new Map(), sections: new Map(), dynamic: [], provided: new Map(), implicit: [], testKeys: new Set(), mentions: new Set(), ignoreKeys, workspaceKeys: new Set(), workspaces: [] };
+  const result = {
+    files: 0,
+    usages: new Map(),
+    sections: new Map(),
+    dynamic: [],
+    provided: new Map(),
+    implicit: [],
+    testKeys: new Set(),
+    mentions: new Set(),
+    ignoreKeys,
+    workspaceKeys: new Set(),
+    workspaces: [],
+    skipped: [],
+  };
   /** @type {Set<string>} */
   const markers = new Set();
   /** @type {(Binding & { file: string })[]} */
@@ -939,7 +981,7 @@ export function scanProject(root, options = {}) {
   const otherCheckout = (dir, inRepo) => {
     const git = join(dir, ".git");
     if (!existsSync(git)) return false;
-    return inRepo || statSync(git).isFile();
+    return inRepo || Boolean(statSync(git, { throwIfNoEntry: false })?.isFile());
   };
 
   /**
@@ -966,8 +1008,9 @@ export function scanProject(root, options = {}) {
       if (!entry.isFile()) continue;
       if (!inTests) readManifest(entry.name, full, rel, markers, result.provided);
       if (entry.name.includes(".min.") || !LANGUAGES.some((l) => l.test(entry.name))) continue;
-      if (statSync(full).size > MAX_FILE_BYTES) continue;
-      const r = extractFile(readFileSync(full, "utf8"), rel);
+      const text = readSource(full, rel, result.skipped);
+      if (text === null) continue;
+      const r = extractFile(text, rel);
       for (const m of r.mentions) result.mentions.add(m);
       if (inTests || (!options.includeTests && TEST_FILE.test(entry.name))) {
         for (const { key } of r.found) result.testKeys.add(key);
@@ -1081,7 +1124,12 @@ export function workspaceDeps(root) {
     const ws = Array.isArray(json?.workspaces) ? json.workspaces : json?.workspaces?.packages;
     if (Array.isArray(ws)) patterns = ws;
     else if (existsSync(join(dir, "pnpm-workspace.yaml"))) {
-      const yaml = readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8").replace(/\r/g, "");
+      let yaml = "";
+      try {
+        yaml = readFileSync(join(dir, "pnpm-workspace.yaml"), "utf8").replace(/\r/g, "");
+      } catch {
+        // unreadable: treated as a workspace with no packages
+      }
       const block = /^packages\s*:\s*\n((?:[ \t]+-.*\n?|[ \t]*#.*\n?|[ \t]*\n)*)/m.exec(yaml)?.[1] ?? "";
       patterns = [...block.matchAll(/^[ \t]+-\s*["']?([^"'#\s]+)/gm)].map((m) => m[1]);
     }

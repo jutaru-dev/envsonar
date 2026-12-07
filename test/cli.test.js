@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { test } from "node:test";
@@ -68,6 +68,49 @@ test("--fix appends undocumented keys with where they are read, then passes", ()
   assert.equal(readFileSync(join(dir, ".env.example"), "utf8"), "A=\n# added by envsonar\n# read in a.js:2\nNEW_KEY=\n");
   assert.equal(cli([], dir).code, 0, "the fixed file passes the check");
   assert.match(cli(["--fix"], dir).out, /already documents every key/);
+});
+
+test("--fix on a read-only .env.example → exit 2 with a message, no stack trace", () => {
+  const dir = project({ "a.js": "process.env.NEW_KEY", ".env.example": "A=\n" });
+  chmodSync(join(dir, ".env.example"), 0o444);
+  try {
+    const r = cli(["--fix"], dir);
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.err, /cannot write \.env\.example \(E(?:ACCES|PERM)\)/);
+  } finally {
+    chmodSync(join(dir, ".env.example"), 0o644);
+  }
+});
+
+test("files over 2 MB are reported as not scanned, in every format", () => {
+  const dir = project({ "a.js": "process.env.A", "big.js": `process.env.HIDDEN\n${"x".repeat(2 * 1024 * 1024)}`, ".env.example": "A=\n" });
+  const r = cli([], dir);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /not scanned: 1 file — big\.js \(over 2 MB\)/);
+  assert.match(cli(["--list"], dir).out, /not scanned: 1 file — big\.js \(over 2 MB\)/);
+  assert.deepEqual(JSON.parse(cli(["--json"], dir).out).skipped, [{ file: "big.js", reason: "too big" }]);
+  assert.match(cli(["--format", "github"], dir).out, /^::warning title=envsonar skipped files::not scanned: 1 file — big\.js/m);
+});
+
+test("unreadable files are reported, the rest is still checked", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+  const dir = project({ "a.js": "process.env.A", "secret.py": 'os.getenv("B")', ".env.example": "A=\n" });
+  chmodSync(join(dir, "secret.py"), 0o000);
+  try {
+    const r = cli([], dir);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /not scanned: 1 file — secret\.py \(unreadable\)/);
+  } finally {
+    chmodSync(join(dir, "secret.py"), 0o644);
+  }
+});
+
+test("UTF-16 sources with a BOM are decoded", () => {
+  const le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('os.getenv("LE_KEY")', "utf16le")]);
+  const be = Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from('os.getenv("BE_KEY")', "utf16le").swap16()]);
+  const dir = project({ "le.py": le, "be.py": be, ".env.example": "LE_KEY=\nBE_KEY=\n" });
+  const r = cli([], dir);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /2 keys in code/);
 });
 
 test("--fix --optional writes keys with a default commented out, so an empty value can't override the default", () => {
