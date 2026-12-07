@@ -77,6 +77,19 @@ test("pydantic-settings fields, env_prefix, aliases and defaults", () => {
   );
 });
 
+test("pydantic-settings env_prefix in every form: SettingsConfigDict, dict(), a dict literal, class Config", () => {
+  const settings = (config) => `class Settings(BaseSettings):\n    ${config}\n    redis_url: str\n`;
+  for (const config of [
+    'model_config = SettingsConfigDict(env_prefix="APP_")',
+    'model_config = dict(env_prefix="APP_")',
+    'model_config = {"env_prefix": "APP_"}',
+    "model_config = {'env_prefix': 'APP_'}",
+    'class Config:\n        env_prefix = "APP_"',
+  ]) {
+    assert.deepEqual(keys(settings(config), "settings.py"), ["APP_REDIS_URL"], config);
+  }
+});
+
 test("Python reads through an alias of os.environ", () => {
   const src = 'env = dict(os.environ)\nport = int(env.get("WEB_PORT", 8080))\ntoken = env["BOT_TOKEN"]\nos.getenv(name)';
   const r = extractFile(src, "config.py");

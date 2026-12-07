@@ -410,7 +410,8 @@ function pydanticSettings(text, sink) {
     }
     if (!body.length) continue;
     const fieldIndent = indentOf(body[0][1]);
-    const prefix = /env_prefix\s*[=:]\s*['"]([^'"]*)['"]/.exec(body.map(([, l]) => l).join("\n"))?.[1] ?? "";
+    // SettingsConfigDict(env_prefix="APP_"), dict(env_prefix=...), {"env_prefix": "APP_"}, class Config: env_prefix = ...
+    const prefix = /env_prefix['"]?\s*[=:]\s*['"]([^'"]*)['"]/.exec(body.map(([, l]) => l).join("\n"))?.[1] ?? "";
     for (const [j, l] of body) {
       if (indentOf(l) !== fieldIndent) continue;
       const f = /^\s*([A-Za-z_]\w*)\s*:\s*([^=]*?)\s*(?:=\s*(.*))?$/.exec(l);
