@@ -82,14 +82,19 @@ test("--fix on a read-only .env.example → exit 2 with a message, no stack trac
   }
 });
 
-test("files over 2 MB are reported as not scanned, in every format", () => {
+test("files over 2 MB are a skipped warning in every format, an error with --strict", () => {
   const dir = project({ "a.js": "process.env.A", "big.js": `process.env.HIDDEN\n${"x".repeat(2 * 1024 * 1024)}`, ".env.example": "A=\n" });
   const r = cli([], dir);
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /not scanned: 1 file — big\.js \(over 2 MB\)/);
+  assert.match(r.out, /!\s+not scanned: over 2 MB\s+big\.js$/m);
   assert.match(cli(["--list"], dir).out, /not scanned: 1 file — big\.js \(over 2 MB\)/);
-  assert.deepEqual(JSON.parse(cli(["--json"], dir).out).skipped, [{ file: "big.js", reason: "too big" }]);
-  assert.match(cli(["--format", "github"], dir).out, /^::warning title=envsonar skipped files::not scanned: 1 file — big\.js/m);
+  const report = JSON.parse(cli(["--json"], dir).out);
+  assert.deepEqual(report.skipped, [{ file: "big.js", reason: "too big" }]);
+  assert.deepEqual(report.findings.map((f) => [f.severity, f.code, f.file]), [["warning", "skipped", "big.js"]]);
+  assert.match(cli(["--format", "github"], dir).out, /^::warning file=big\.js,title=envsonar skipped::not scanned: over 2 MB$/m);
+  const strict = cli(["--strict"], dir);
+  assert.equal(strict.code, 1, strict.out);
+  assert.match(strict.out, /✗\s+not scanned: over 2 MB\s+big\.js$/m);
 });
 
 test("unreadable files are reported, the rest is still checked", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
@@ -98,7 +103,7 @@ test("unreadable files are reported, the rest is still checked", { skip: process
   try {
     const r = cli([], dir);
     assert.equal(r.code, 0, r.out);
-    assert.match(r.out, /not scanned: 1 file — secret\.py \(unreadable\)/);
+    assert.match(r.out, /!\s+not scanned: unreadable\s+secret\.py$/m);
   } finally {
     chmodSync(join(dir, "secret.py"), 0o644);
   }

@@ -137,9 +137,18 @@ export function run(argv, io) {
 
   // scan paths are relative to the scanned dir; reports use paths relative to where envsonar runs, like the env files
   const runCheck = (/** @type {import("./parse.js").ParsedEnv} */ ex) =>
-    check({ example: ex, exampleFile: display(exampleName), env, envFile: display(envName), scan, strict }).map((f) =>
-      f.usages ? { ...f, file: display(f.file), usages: f.usages.map((u) => ({ ...u, file: display(u.file) })) } : f,
-    );
+    [
+      ...check({ example: ex, exampleFile: display(exampleName), env, envFile: display(envName), scan, strict }).map((f) =>
+        f.usages ? { ...f, file: display(f.file), usages: f.usages.map((u) => ({ ...u, file: display(u.file) })) } : f,
+      ),
+      // a file that wasn't read may hold keys: a warning, so --strict fails on it
+      ...(scan?.skipped ?? []).map((s) => /** @type {import("./check.js").Finding} */ ({
+        severity: strict ? "error" : "warning",
+        code: "skipped",
+        file: display(s.file),
+        message: s.reason === "too big" ? "not scanned: over 2 MB" : "not scanned: unreadable",
+      })),
+    ];
   let all = runCheck(example);
   const shown = (/** @type {import("./check.js").Finding[]} */ list) => (showDefaulted ? list : list.filter((f) => f.code !== "defaulted"));
   let findings = shown(all);
@@ -184,7 +193,6 @@ export function run(argv, io) {
       const where = `file=${escapeProperty(f.file)}${f.line ? `,line=${f.line}` : ""}`;
       io.out(`::${level} ${where},title=${escapeProperty(`envsonar ${f.code}`)}::${escapeData(`${f.key ? `${f.key} ` : ""}${f.message}`)}`);
     }
-    if (scan?.skipped.length) io.out(`::warning title=${escapeProperty("envsonar skipped files")}::${escapeData(skippedNote(scan.skipped, display))}`);
   }
 
   const header = scan
@@ -194,7 +202,6 @@ export function run(argv, io) {
   if (frameworks.length) io.out(paint.dim(`also read by: ${frameworks.join(", ")}`));
   if (workspaces.length) io.out(paint.dim(`workspace packages: ${workspaces.join(", ")}`));
   const notes = () => {
-    if (scan?.skipped.length) io.out(paint.yellow(skippedNote(scan.skipped, display)));
     if (hiddenDefaulted) io.out(paint.dim(`${plural(hiddenDefaulted, "key")} with a default in code not in ${display(exampleName)} — show with --optional`));
     if (scan?.dynamic.length) {
       const where = scan.dynamic.slice(0, 3).map((d) => `${display(d.file)}:${d.line}`).join(", ");

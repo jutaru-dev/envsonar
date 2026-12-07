@@ -54,6 +54,7 @@ STRIPE_SECRET_KEY=
 | ! | `defaulted` | read with a fallback (`?? "x"`, `getenv("X", 1)`, `${X:-1}`), not in `.env.example`; hidden unless `--optional` |
 | ! | `empty` · `extra` · `duplicate` | in `.env`: empty value, key not documented, key defined twice |
 | ✗ | `syntax` | a line in either file that isn't `KEY=VALUE` |
+| ! | `skipped` | a source file envsonar couldn't read (over 2 MB, no permission), so its keys aren't checked |
 
 Errors fail the run; `--strict` makes warnings fail too. Reports contain key names, files and line numbers only. **Values are never printed**, so the output is safe in public CI logs.
 

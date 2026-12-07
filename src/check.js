@@ -6,7 +6,7 @@ import { keyMatcher } from "./scan.js";
  * @typedef {import("./scan.js").Usage} Usage
  * @typedef {import("./scan.js").ScanResult} ScanResult
  * @typedef {"error" | "warning"} Severity
- * @typedef {"undocumented" | "defaulted" | "unused" | "missing" | "empty" | "extra" | "duplicate" | "syntax"} Code
+ * @typedef {"undocumented" | "defaulted" | "unused" | "missing" | "empty" | "extra" | "duplicate" | "syntax" | "skipped"} Code
  * @typedef {{
  *   severity: Severity,
  *   code: Code,
