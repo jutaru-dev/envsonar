@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { test } from "node:test";
@@ -220,6 +220,20 @@ test("bad usage and bad config → exit 2", () => {
   assert.equal(cli(["missing-dir"], dir).code, 2);
   writeFileSync(join(dir, ".envsonarrc.json"), "{ nope");
   assert.match(cli([], dir).err, /invalid config in \.envsonarrc\.json/);
+  for (const [config, message] of [
+    [{ ignoreKeys: "ABC" }, /"ignoreKeys" must be an array of strings, got "ABC"/],
+    [{ ignore: ["a", 1] }, /"ignore" must be an array of strings/],
+    [{ includeTests: "no" }, /"includeTests" must be a boolean, got "no"/],
+    [{ example: 42 }, /"example" must be a string, got 42/],
+  ]) {
+    writeFileSync(join(dir, ".envsonarrc.json"), JSON.stringify(config));
+    const r = cli([], dir);
+    assert.equal(r.code, 2, JSON.stringify(config));
+    assert.match(r.err, message);
+  }
+  rmSync(join(dir, ".envsonarrc.json"));
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ envsonar: { strict: "true" } }));
+  assert.match(cli([], dir).err, /invalid config in package\.json: "strict" must be a boolean/);
 });
 
 test("keys with a default in code are hidden until --optional", () => {

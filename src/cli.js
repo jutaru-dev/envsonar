@@ -254,6 +254,9 @@ function list(scan, json, paint, io, display) {
   return 0;
 }
 
+// a string where an array is expected would be read char by char ("ABC" → A, B, C), "no" would be truthy
+const CONFIG_TYPES = { example: "string", env: "string", ignore: "string[]", ignoreKeys: "string[]", includeTests: "boolean", strict: "boolean", optional: "boolean" };
+
 /**
  * @param {string} root
  * @param {Io} io
@@ -271,6 +274,12 @@ function loadConfig(root, io) {
       const config = pick(JSON.parse(text));
       if (config === undefined) continue;
       if (typeof config !== "object" || config === null || Array.isArray(config)) throw new Error("expected an object");
+      for (const [key, type] of Object.entries(CONFIG_TYPES)) {
+        const value = config[key];
+        if (value === undefined) continue;
+        const ok = type === "string[]" ? Array.isArray(value) && value.every((v) => typeof v === "string") : typeof value === type;
+        if (!ok) throw new Error(`"${key}" must be ${type === "string[]" ? "an array of strings" : `a ${type}`}, got ${JSON.stringify(value)}`);
+      }
       return /** @type {Config} */ (config);
     } catch (e) {
       io.err(`envsonar: invalid config in ${file}: ${e instanceof Error ? e.message : String(e)}`);
