@@ -245,7 +245,7 @@ function jsExtra(text, sink) {
   }
 
   // NestJS: this.configService.get<string>("SMTP_HOST", "localhost"), configService.getOrThrow("JWT_SECRET")
-  for (const m of text.matchAll(/\b\w*[cC]onfigService\s*\??\.\s*(get|getOrThrow)\s*(?:<[^>()]*>)?\(\s*(['"`])([A-Z][A-Z0-9_]+)\2\s*(,)?/g)) {
+  for (const m of text.matchAll(/\b\w*[cC]onfigService\s*\??\.\s*(get|getOrThrow)\s*(?:<[^<>()]*>)?\(\s*(['"`])([A-Z][A-Z0-9_]+)\2\s*(,)?/g)) {
     const end = (m.index ?? 0) + m[0].length;
     const optional = (m[1] === "get" && Boolean(m[4])) || FALLBACK_AFTER.test(text.slice(end, end + 60));
     sink.add(m[3], sink.lineAt(m.index ?? 0), { optional });
@@ -346,9 +346,9 @@ function wrappers(text, sink, lang) {
       if (!new RegExp(String.raw`[([]\s*${P}\b`).test(body)) continue;
       const direct =
         lang === "js"
-          ? new RegExp(String.raw`(?:process\s*\??\.\s*env|import\.meta\.env|Bun\.env)\s*\??\.?\s*\[\s*${P}\s*\]|Deno\.env\.get\(\s*${P}\b|[cC]onfig(?:Service)?\s*\??\.\s*(?:get|getOrThrow)\s*(?:<[^>()]*>)?\(\s*${P}\b`).test(body)
+          ? new RegExp(String.raw`(?:process\s*\??\.\s*env|import\.meta\.env|Bun\.env)\s*\??\.?\s*\[\s*${P}\s*\]|Deno\.env\.get\(\s*${P}\b|[cC]onfig(?:Service)?\s*\??\.\s*(?:get|getOrThrow)\s*(?:<[^<>()]*>)?\(\s*${P}\b`).test(body)
           : new RegExp(String.raw`\b(?:getenv|environ\.get)\(\s*${P}\b|\benviron\[\s*${P}\s*\]`).test(body);
-      const via = [...body.matchAll(new RegExp(String.raw`(?:\b(?:this|self)\.|(?<![\w$.]))([A-Za-z_$][\w$]*)\s*(?:<[^>()]*>)?\(\s*${P}\b`, "g"))]
+      const via = [...body.matchAll(new RegExp(String.raw`(?:\b(?:this|self)\.|(?<![\w$.]))([A-Za-z_$][\w$]*)\s*(?:<[^<>()]*>)?\(\s*${P}\b`, "g"))]
         .map((c) => c[1])
         .filter((n) => n !== name);
       if (!direct && !via.length) continue;
@@ -358,7 +358,7 @@ function wrappers(text, sink, lang) {
   }
   const call =
     lang === "js"
-      ? /(?:\bthis\.|(?<![\w$.]))([A-Za-z_$][\w$]*)\s*(?:<[^>()]*>)?\(\s*(['"`])([A-Z][A-Z0-9_]+)\2\s*(,)?/g
+      ? /(?:\bthis\.|(?<![\w$.]))([A-Za-z_$][\w$]*)\s*(?:<[^<>()]*>)?\(\s*(['"`])([A-Z][A-Z0-9_]+)\2\s*(,)?/g
       : /(?:\bself\.|(?<![\w.]))([A-Za-z_]\w*)\(\s*(['"])([A-Z][A-Z0-9_]+)\2\s*(,)?/g;
   for (const m of text.matchAll(call)) {
     const end = (m.index ?? 0) + m[0].length;
@@ -448,8 +448,9 @@ const netKey = (path) => path.replace(/:/g, "__");
 function csExtra(text, sink) {
   /** @type {[RegExp, (m: RegExpMatchArray) => string][]} */
   const reads = [
-    [re(String.raw`\b(?:[\w.]*[Cc]onfig\w*|Configuration)\s*\[\s*"${NET_PATH}"\s*\]`), (m) => netKey(m.groups?.path ?? "")],
-    [re(String.raw`\.GetValue(?:<[^>()]+>)?\(\s*"${NET_PATH}"`), (m) => netKey(m.groups?.path ?? "")],
+    // starts at the last segment: `builder.Configuration[...]` matches at `Configuration`; `[\w.]*` rescanned a.b.c… chains from every dot
+    [re(String.raw`\b(?:\w*[Cc]onfig\w*|Configuration)\s*\[\s*"${NET_PATH}"\s*\]`), (m) => netKey(m.groups?.path ?? "")],
+    [re(String.raw`\.GetValue(?:<[^<>()]+>)?\(\s*"${NET_PATH}"`), (m) => netKey(m.groups?.path ?? "")],
     [/\.GetConnectionString\(\s*"(?<name>[\w.-]+)"/g, (m) => `ConnectionStrings__${m.groups?.name}`],
   ];
   for (const [pattern, keyOf] of reads) {

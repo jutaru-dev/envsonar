@@ -335,13 +335,18 @@ test(".NET options: [Required] on the lines above a property makes it required, 
   assert.deepEqual(got, ["Queue__Retries?", "Queue__Url", "Queue__Workers"]);
 });
 
-test("pathological files are scanned in linear time: a run of [ in C#, blank lines in compose", () => {
+test("pathological files are scanned in linear time: runs of [, x.y., generics, blank lines", () => {
   const big = 400_000;
   const cases = [
     ["a.cs", "[".repeat(big)],
     ["a.cs", "class A {\n" + "[]".repeat(big / 2) + "public string X { get; set; }\n}"],
     ["docker-compose.yml", "\n".repeat(big)],
     ["pyproject.toml", '"a['.repeat(big / 3)],
+    ["a.cs", "x.y.".repeat(big / 4)],
+    ["a.cs", ".GetValue<".repeat(big / 10)],
+    ["a.ts", "<?php".repeat(big / 5)],
+    ["a.ts", "GetValue<".repeat(big / 9)],
+    ["a.svelte", "Configure<".repeat(big / 10)],
   ];
   for (const [file, text] of cases) {
     const start = performance.now();
