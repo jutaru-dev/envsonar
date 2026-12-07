@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { run } from "../src/cli.js";
+import { escapeData, escapeProperty, run, visible } from "../src/cli.js";
 
 const SECRET = "FAKE_SECRET_DO_NOT_LEAK_42";
 
@@ -111,6 +111,17 @@ test("GitHub annotations: explicit flag and auto-detected", () => {
   assert.match(r.out, /^::warning file=\.env\.example,line=1,title=envsonar unused::OLD/m);
   assert.match(cli([], dir, { githubActions: true }).out, /^::error /m);
   assert.doesNotMatch(cli([], dir).out, /::error/);
+});
+
+test("GitHub annotations: a file name can't rewrite the line, title or command", () => {
+  // the PR author names the files; `,` and `=` would add properties, `%` would decode into something else
+  const dir = project({ "y,line=999,title=FAKE%0A.js": "process.env.B", ".env.example": "" });
+  const line = cli(["--format", "github"], dir).out.split("\n").find((l) => l.startsWith("::error"));
+  assert.equal(line, "::error file=y%2Cline=999%2Ctitle=FAKE%250A.js,line=1,title=envsonar undocumented::B used in code, missing from .env.example");
+  // names Windows can't create, checked on the helpers: a newline must not start a new `::` command
+  assert.equal(escapeProperty("a.js\n::warning::x"), "a.js%0A%3A%3Awarning%3A%3Ax");
+  assert.equal(escapeData("100%\r\nok"), "100%25%0D%0Aok");
+  assert.equal(visible("a\n::error::x.js"), "a\\x0a::error::x.js");
 });
 
 test("--no-code compares only the env files", () => {

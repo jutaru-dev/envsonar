@@ -106,7 +106,7 @@ export function run(argv, io) {
     const full = resolve(root, p);
     const rel = relative(io.cwd, full);
     const shown = rel === ".." || rel.startsWith(`..${sep}`) ? full : rel;
-    return shown.split(sep).join("/") || p;
+    return visible(shown.split(sep).join("/") || p);
   };
 
   const scan = opt["no-code"]
@@ -176,8 +176,8 @@ export function run(argv, io) {
   if (format === "github") {
     for (const f of findings) {
       const level = f.severity === "error" ? "error" : "warning";
-      const where = `file=${f.file}${f.line ? `,line=${f.line}` : ""}`;
-      io.out(`::${level} ${where},title=envsonar ${f.code}::${f.key ? `${f.key} ` : ""}${f.message}`);
+      const where = `file=${escapeProperty(f.file)}${f.line ? `,line=${f.line}` : ""}`;
+      io.out(`::${level} ${where},title=${escapeProperty(`envsonar ${f.code}`)}::${escapeData(`${f.key ? `${f.key} ` : ""}${f.message}`)}`);
     }
   }
 
@@ -300,8 +300,21 @@ function fail(io, message) {
   return 2;
 }
 
+/**
+ * File names are written by whoever opens the PR. A control character in one would start a new output line,
+ * and a line starting with `::` is a workflow command on GitHub Actions: show them as `\x0a` instead.
+ *
+ * @param {string} s
+ */
+export const visible = (s) => s.replace(/[\x00-\x1f\x7f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`);
+
+/** Workflow command message text, escaped as @actions/toolkit does. @param {string} s */
+export const escapeData = (s) => s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+/** A workflow command property (`file=`, `title=`): `,` and `:` would end or split it. @param {string} s */
+export const escapeProperty = (s) => escapeData(s).replace(/:/g, "%3A").replace(/,/g, "%2C");
+
 /** @param {number} n @param {string} word */
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const plural =(n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** @param {boolean} on */
 function painter(on) {
