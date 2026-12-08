@@ -347,6 +347,8 @@ test("pathological files are scanned in linear time: runs of [, x.y., generics, 
     ["a.ts", "<?php".repeat(big / 5)],
     ["a.ts", "GetValue<".repeat(big / 9)],
     ["a.svelte", "Configure<".repeat(big / 10)],
+    ["a.svelte", "import{".repeat(big / 7)],
+    ["a.ts", "import { a as ".repeat(big / 14)],
   ];
   for (const [file, text] of cases) {
     const start = performance.now();

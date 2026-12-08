@@ -97,3 +97,27 @@ test("scanProject collects every usage and honours ignoreKeys", () => {
   assert.deepEqual(usages.get("A"), [{ file: "a.js", line: 1 }, { file: "b/c.js", line: 2 }]);
   assert.ok(!usages.has("INTERNAL_X"));
 });
+
+test("a module exporting process.env is followed into the files that import it", () => {
+  const dir = tree({
+    "server/utils/environment.ts": "export default withFileSecrets(process.env);",
+    "server/env.ts": 'import environment from "./utils/environment";\nexport const URL = environment.URL;\nconst x = environment["PORT"];',
+    "plugins/oidc/env.ts": 'import environment from "@server/utils/environment";\n\nconst issuer = environment.OIDC_ISSUER_URL;',
+    "lib/vars.js": "module.exports = process.env;",
+    "app.js": 'const vars = require("./lib/vars.js");\nvars.REDIS_URL;',
+    "named.ts": 'export const env = process.env;\nexport const OTHER = process.env.OTHER_KEY;',
+    "use-named.ts": 'import { env as e, OTHER } from "./named";\ne.NAMED_KEY;\nOTHER.toString();',
+    "unrelated.ts": 'import environment from "./somewhere-else";\nenvironment.NOT_ENV;',
+    "spec/env.test.ts": 'import environment from "../server/utils/environment";\nenvironment.TEST_ONLY;',
+  });
+  const { usages, testKeys } = scanProject(dir);
+  assert.deepEqual(usages.get("URL"), [{ file: "server/env.ts", line: 2 }]);
+  assert.deepEqual(usages.get("PORT"), [{ file: "server/env.ts", line: 3 }]);
+  assert.deepEqual(usages.get("OIDC_ISSUER_URL"), [{ file: "plugins/oidc/env.ts", line: 3 }]);
+  assert.deepEqual(usages.get("REDIS_URL"), [{ file: "app.js", line: 2 }]);
+  assert.deepEqual(usages.get("NAMED_KEY"), [{ file: "use-named.ts", line: 2 }]);
+  assert.ok(usages.has("OTHER_KEY"));
+  assert.ok(!usages.has("NOT_ENV"), "an import of a module that doesn't export the environment");
+  assert.ok(!usages.has("toString"));
+  assert.ok(testKeys.has("TEST_ONLY") && !usages.has("TEST_ONLY"));
+});

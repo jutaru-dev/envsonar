@@ -46,8 +46,12 @@ import { PROFILES } from "./profiles.js";
  *   mark: (marker: string) => void,
  *   wrapper: (def: WrapperDef) => void,
  *   call: (call: KeyCall) => void,
+ *   envExport: (name: string) => void,
+ *   importDecl: (decl: ImportDecl) => void,
  *   lineAt: (offset: number) => number,
  * }} Sink
+ * @typedef {{ local: string, imported: string, spec: string }} ImportDecl
+ *   `import environment from "@server/utils/environment"` → { local: "environment", imported: "default", spec }
  * @typedef {{ name: string, direct: boolean, via: string[], defaultArg: boolean, line: number, endLine: number }} WrapperDef
  *   a function that reads the variable named by its first parameter: `env(key)`, `getConfigValue(key, fallback)`
  * @typedef {{ name: string, key: string, line: number, withArg: boolean, fallback: boolean }} KeyCall
@@ -230,7 +234,7 @@ function jsExtra(text, sink) {
   const aliases = [...text.matchAll(re(String.raw`\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*${JS_ENV}\s*(?=[;\n]|$)`))].map((m) => m[1]);
 
   // SvelteKit: import { PUBLIC_API } from "$env/static/public"; import { env } from "$env/dynamic/private"
-  for (const m of text.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]\$env\/(static|dynamic)\/(?:public|private)['"]/g)) {
+  for (const m of text.matchAll(/import\s*\{([^{}]*)\}\s*from\s*['"]\$env\/(static|dynamic)\/(?:public|private)['"]/g)) {
     const line = sink.lineAt(m.index ?? 0);
     for (const part of m[1].split(",")) {
       const [name, , local] = part.trim().split(/\s+/);
@@ -239,6 +243,29 @@ function jsExtra(text, sink) {
     }
   }
   for (const alias of aliases) readsVia(text, alias, sink, "js");
+
+  // a module that hands out the environment, read elsewhere through its import:
+  // `export default withFileSecrets(process.env)`, `module.exports = process.env`, `export const env = process.env`
+  const envValue = String.raw`(?:[A-Za-z_$][\w$]*\(\s*)?${JS_ENV}\b(?!\s*\??\.|\s*\[)`;
+  if (re(String.raw`\bexport\s+default\s+${envValue}|\bmodule\.exports\s*=\s*${envValue}`).test(text)) sink.envExport("default");
+  for (const m of text.matchAll(re(String.raw`\bexport\s+(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*${envValue}`))) sink.envExport(m[1]);
+  for (const m of text.matchAll(/\bexport\s+default\s+([A-Za-z_$][\w$]*)\s*;?[ \t]*$/gm)) if (aliases.includes(m[1])) sink.envExport("default");
+  // imports of local modules, resolved against those exports once every file is scanned
+  /** @param {string} list @param {string} spec */
+  const named = (list, spec) => {
+    for (const part of list.split(",")) {
+      const [imported, , local] = part.trim().replace(/^type\s+/, "").split(/\s+/);
+      if (imported && /^[A-Za-z_$][\w$]*$/.test(imported)) sink.importDecl({ local: local ?? imported, imported, spec });
+    }
+  };
+  for (const m of text.matchAll(/\bimport\s+([A-Za-z_$][\w$]*)\s*(?:,\s*\{([^{}]*)\})?\s*from\s*['"]([^'"\n]+)['"]/g)) {
+    if (m[1] !== "type") sink.importDecl({ local: m[1], imported: "default", spec: m[3] });
+    if (m[2]) named(m[2], m[3]);
+  }
+  for (const m of text.matchAll(/\bimport\s*\{([^{}]*)\}\s*from\s*['"]([^'"\n]+)['"]/g)) named(m[1], m[2]);
+  for (const m of text.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"]([^'"\n]+)['"]\s*\)/g)) {
+    sink.importDecl({ local: m[1], imported: "default", spec: m[2] });
+  }
 
   for (const m of text.matchAll(re(String.raw`\b${JS_ENV}\[([^\]\n]{1,80})\]`))) {
     if (!/^\s*(['"`])[A-Za-z_]\w*\1\s*$/.test(m[1])) sink.dynamic(m[0], sink.lineAt(m.index ?? 0));
@@ -865,6 +892,10 @@ export function extractFile(text, file) {
   const mentions = new Set();
   /** @type {Set<string>} `KEY:line` reads guarded by a presence check of the same key */
   const guarded = new Set();
+  /** @type {string[]} */
+  const envExports = [];
+  /** @type {ImportDecl[]} */
+  const imports = [];
   const langs = LANGUAGES.filter((l) => l.test(file));
   if (langs.length) {
     /** @type {Sink} */
@@ -882,6 +913,8 @@ export function extractFile(text, file) {
       mark: (marker) => markers.add(marker),
       wrapper: (def) => wrapperDefs.push(def),
       call: (c) => calls.push(c),
+      envExport: (name) => envExports.push(name),
+      importDecl: (decl) => imports.push(decl),
       lineAt: lineIndex(text),
     };
     for (const lang of langs) {
@@ -906,7 +939,58 @@ export function extractFile(text, file) {
       ...(ci ? { ci } : {}),
     }))
     .sort((a, b) => a.line - b.line);
-  return { found: result, sections, dynamic, provided, markers, bindings, optionClasses, wrappers: wrapperDefs, calls, mentions, schemaKeys: [...fromSchema] };
+  return { found: result, sections, dynamic, provided, markers, bindings, optionClasses, wrappers: wrapperDefs, calls, mentions, schemaKeys: [...fromSchema], envExports, imports };
+}
+
+/**
+ * Reads in a file through names it imported from a module that exports the environment.
+ *
+ * @param {string} text
+ * @param {string[]} aliases
+ * @returns {Found[]}
+ */
+function aliasReads(text, aliases) {
+  const code = stripComments(text, COMMENT_STYLES.c);
+  /** @type {Map<string, Found>} */
+  const found = new Map();
+  const none = () => {};
+  /** @type {Sink} */
+  const sink = {
+    add(key, line, flags = {}) {
+      if (!found.has(`${key}:${line}`)) found.set(`${key}:${line}`, { key, line, ...(flags.optional ? { optional: true } : {}) });
+    },
+    section: none, dynamic: none, provide: none, bind: none, optionClass: none, mark: none, wrapper: none, call: none, envExport: none, importDecl: none,
+    lineAt: lineIndex(code),
+  };
+  for (const alias of aliases) readsVia(code, alias, sink, "js");
+  return [...found.values()].sort((a, b) => a.line - b.line);
+}
+
+/**
+ * The module an import points to, among the modules that export the environment.
+ * `./env` is resolved from the importing file; `@server/utils/environment` or `~/lib/env` match by path suffix,
+ * since tsconfig aliases aren't read.
+ *
+ * @param {string} from importing file, relative to the root
+ * @param {string} spec
+ * @param {Map<string, Set<string>>} envModules module path without extension → exported names
+ * @returns {Set<string> | undefined}
+ */
+function envModuleOf(from, spec, envModules) {
+  const target = spec.replace(/\.(?:[cm]?[jt]sx?)$/, "").replace(/\/index$/, "");
+  if (target.startsWith(".")) {
+    const dir = dirname(from.split(sep).join("/"));
+    const parts = [];
+    for (const p of `${dir}/${target}`.split("/")) {
+      if (p === "..") parts.pop();
+      else if (p !== "." && p !== "") parts.push(p);
+    }
+    return envModules.get(parts.join("/"));
+  }
+  if (!target.includes("/")) return undefined;
+  const tail = target.replace(/^[@~#][\w-]*\//, "");
+  for (const [path, names] of envModules) if (path === target || path.endsWith(`/${tail}`) || path === tail) return names;
+  return undefined;
 }
 
 /**
@@ -964,6 +1048,10 @@ export function scanProject(root, options = {}) {
   const calls = [];
   /** @type {Map<string, string[]>} key → files of the env schemas (zod, envalid, env classes) that define it */
   const schemaFiles = new Map();
+  /** @type {Map<string, Set<string>>} modules exporting the environment: path without extension → exported names */
+  const envModules = new Map();
+  /** @type {{ file: string, full: string, imports: ImportDecl[], test: boolean }[]} */
+  const importers = [];
 
   /** @param {Map<string, Usage[]>} map @param {string} key @param {Usage} usage */
   const push = (map, key, usage) => {
@@ -1013,7 +1101,13 @@ export function scanProject(root, options = {}) {
       if (text === null) continue;
       const r = extractFile(text, rel);
       for (const m of r.mentions) result.mentions.add(m);
-      if (inTests || (!options.includeTests && TEST_FILE.test(entry.name))) {
+      const test = inTests || (!options.includeTests && TEST_FILE.test(entry.name));
+      if (r.envExports.length) {
+        const path = rel.replace(/\.[^./]+$/, "").replace(/\/index$/, "");
+        envModules.set(path, new Set([...(envModules.get(path) ?? []), ...r.envExports]));
+      }
+      if (r.imports.length) importers.push({ file: rel, full, imports: r.imports, test });
+      if (test) {
         for (const { key } of r.found) result.testKeys.add(key);
         for (const c of r.calls) calls.push({ ...c, file: rel, test: true });
         for (const w of r.wrappers) wrapperDefs.push({ ...w, file: rel });
@@ -1033,6 +1127,20 @@ export function scanProject(root, options = {}) {
     }
   };
   walk(root, false, insideRepo(root));
+
+  // `import environment from "@server/utils/environment"` where that module exports process.env: environment.KEY is a read
+  if (envModules.size) {
+    for (const f of importers) {
+      const aliases = f.imports.filter((i) => envModuleOf(f.file, i.spec, envModules)?.has(i.imported)).map((i) => i.local);
+      if (!aliases.length) continue;
+      const text = readSource(f.full, f.file, []);
+      if (text === null) continue;
+      for (const { key, line, ...flags } of aliasReads(text, aliases)) {
+        if (f.test) result.testKeys.add(key);
+        else if (!ignored(key)) push(result.usages, key, { file: f.file, line, ...flags });
+      }
+    }
+  }
 
   // env helpers: a function reading the variable its first argument names, directly or through another helper
   const helpers = new Set(wrapperDefs.filter((w) => w.direct).map((w) => w.name));

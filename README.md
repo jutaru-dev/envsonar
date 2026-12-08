@@ -50,7 +50,7 @@ STRIPE_SECRET_KEY=
 | --- | --- | --- |
 | ✗ | `undocumented` | read in code, not in `.env.example` |
 | ✗ | `missing` | in `.env.example`, not set in `.env` and the code needs it (only when `.env` exists) |
-| ! | `unused` | in `.env.example`, but nothing reads it: not your code, not a framework, SDK or image |
+| ! | `unused` | in `.env.example`, but nothing reads it: not your code, not a framework, SDK or image, not another value (`URL=${HOST}:3000`) |
 | ! | `defaulted` | read with a fallback (`?? "x"`, `getenv("X", 1)`, `${X:-1}`), not in `.env.example`; hidden unless `--optional` |
 | ! | `empty` · `extra` · `duplicate` | in `.env`: empty value, key not documented, key defined twice |
 | ✗ | `syntax` | a line in either file that isn't `KEY=VALUE` |
@@ -62,7 +62,7 @@ Errors fail the run; `--strict` makes warnings fail too. Reports contain key nam
 
 | Stack | Reads it picks up |
 | --- | --- |
-| **JS / TS** | `process.env.X`, `process.env["X"]`, `import.meta.env.X`, `Bun.env`, `Deno.env.get`, `const { X, Y = 1 } = process.env`, `const env = process.env; env.X`; **NestJS** `configService.get("X", default)` / `getOrThrow("X")` |
+| **JS / TS** | `process.env.X`, `process.env["X"]`, `import.meta.env.X`, `Bun.env`, `Deno.env.get`, `const { X, Y = 1 } = process.env`, `const env = process.env; env.X`, and a module that exports the environment (`export default process.env`, `module.exports = process.env`) read through its import in other files; **NestJS** `configService.get("X", default)` / `getOrThrow("X")` |
 | **env schemas** | zod objects passed to `parse(process.env)`, `@t3-oss/env` `createEnv`, envalid `cleanEnv`, also when a formatter wraps them over several lines; `.default()` / `.optional()` count as fallbacks, `runtimeEnv` doesn't override them; class-validator env classes (`class EnvironmentVariables`, `class ConfigVariables`), where `?`, a default value, `@IsOptional()` or `@ValidateIf()` make a field optional. A schema decides for the whole project: `configService.get("PORT")` elsewhere doesn't make a defaulted key required |
 | **SvelteKit · Vite** | `import { X } from "$env/static/private"`, `$env/dynamic`, `%VITE_X%` in `index.html` |
 | **ASP.NET Core** | `config["Jwt:Key"]` → `Jwt__Key`, `GetValue<T>()`, `GetConnectionString("Db")` → `ConnectionStrings__Db`; options classes bound with `Configure<JwtOptions>(GetSection("Jwt"))`, `GetSection("Jwt").Get<T>()` or `AddOptions<T>()` / `AddOptionsWithValidateOnStart<T>()` + `BindConfiguration("Jwt")` → one key per property, required unless it has a real default; keys with a value in `appsettings.json` don't need a `.env` entry (`appsettings.Development.json` doesn't count, production won't have it); names match case-insensitively, as .NET does |
