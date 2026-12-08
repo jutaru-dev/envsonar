@@ -81,8 +81,16 @@ export function check({ example, exampleFile, env = null, envFile = ".env", scan
     }
 
     const consumed = consumedBy(scan);
+    // `S3_URL=${HOST_NAME}:4566`: compose and dotenv-expand fill one value from another, so HOST_NAME is read
+    const interpolated = new Set();
     for (const [key, entry] of example.entries) {
-      if (!consumed(key)) {
+      for (const m of entry.value.matchAll(/\$\{([A-Za-z_]\w*)|\$([A-Za-z_]\w*)/g)) {
+        const ref = m[1] ?? m[2];
+        if (ref !== key) interpolated.add(ref);
+      }
+    }
+    for (const [key, entry] of example.entries) {
+      if (!consumed(key) && !interpolated.has(key)) {
         findings.push({ severity: warn, code: "unused", key, file: exampleFile, line: entry.line, message: "documented but never read in code" });
       }
     }

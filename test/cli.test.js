@@ -295,3 +295,10 @@ test("a project outside the current dir is reported with absolute paths, not ../
   assert.ok(r.out.includes(`${abs}:1`), r.out);
   assert.ok(!r.out.includes("../"), r.out);
 });
+
+test("a key filled into another value (${HOST}) is used, not unused", () => {
+  const dir = project({ "a.js": "process.env.S3_URL\nprocess.env.WS_URL", ".env.example": "HOST=http://localhost\nS3_URL=${HOST}:4566\nWS_URL=$HOST:3002\nSELF=${SELF}\n" });
+  const r = cli([], dir);
+  assert.doesNotMatch(r.out, /HOST\s+documented but never read/);
+  assert.match(r.out, /SELF\s+documented but never read/);
+});
