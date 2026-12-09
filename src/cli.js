@@ -6,7 +6,7 @@ import { check, fixText } from "./check.js";
 import { parseEnv } from "./parse.js";
 import { scanProject } from "./scan.js";
 
-export const VERSION = "0.3.8";
+export const VERSION = "0.4.0";
 
 const HELP = `envsonar ${VERSION} — find env vars your code reads but .env.example forgot. Never prints a value.
 

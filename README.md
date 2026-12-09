@@ -115,7 +115,7 @@ jobs:
 The action runs the check once and exposes `errors` and `warnings` counts as step outputs. Any other CI, or a pinned npm version:
 
 ```yaml
-      - run: npx @jutaru-dev/envsonar@0.3.8
+      - run: npx @jutaru-dev/envsonar@0.4.0
 ```
 
 On GitHub Actions the findings also become annotations on the lines that caused them: the `STRIPE_SECRET_KEY` error shows up right on `route.ts:3` in the pull request diff. Elsewhere use `--format github` to force it, or `--json` for your own tooling.
@@ -172,6 +172,25 @@ const findings = check({
 ```
 
 `findings` is an array of `{ severity, code, key, file, line, message }`. `scan.usages` maps every key to the places it's read. Type declarations ship with the package.
+
+## Tested on real projects
+
+Before a release, envsonar runs on a corpus of 58 open-source repositories, and the results are compared with what a broad search of the code finds, and with the previous version. The corpus is a test bed: none of these projects uses or endorses envsonar.
+
+| Stack | Projects |
+| --- | --- |
+| JS / TS | cal.com, Twenty, Formbricks, Documenso, Dub, Docmost, Hoppscotch, Immich, Outline, Ghost, Medusa, Novu, n8n, LibreChat, Lobe Chat, Budibase, Infisical, Rallly, Linkwarden, Taxonomy, Vercel Commerce |
+| Python | Dify, Open WebUI, Saleor, Healthchecks, paperless-ngx, Mealie, full-stack-fastapi-template |
+| PHP / Laravel | BookStack, Firefly III, Monica, Koel |
+| Java · Kotlin · Scala | Kestra, Dependency-Track, Halo, Tolgee, Appsmith, Lichess |
+| C# / .NET | Bitwarden server, Kavita |
+| Go | pocket-id, ntfy, Shiori, Hatchet, memos |
+| Rust | vaultwarden, lldap, Lemmy, Firezone |
+| Ruby / Rails | Mastodon, Chatwoot |
+| C / C++ | llama.cpp, Neovim |
+| Swift · Dart · Elixir | Swift Package Index, Lichess mobile, Spotube, Plausible, Livebook |
+
+Runs on it found and fixed crashes on unusual files, regular expressions that slowed down on long lines, and reads envsonar didn't know yet (clap `env = "X"` attributes, Rails ERB config, Spring `${X}`), each now covered by a test.
 
 ## Alternatives
 
