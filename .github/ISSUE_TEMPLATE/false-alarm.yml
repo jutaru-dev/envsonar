@@ -1,0 +1,39 @@
+name: Wrong result
+description: envsonar reported a key it shouldn't have, or missed one your code reads
+labels: ["accuracy"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Wrong results are the bugs that matter most here, and most are fixed within a day or two.
+        Please don't paste real values from your `.env`: envsonar never prints them, and the issue doesn't need them.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What went wrong
+      options:
+        - Reported a key that is fine (false alarm)
+        - Missed a key my code reads
+        - Marked a key required that has a default, or the other way round
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: The code that reads the variable
+      description: A few lines are enough. Rename anything private.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: The command and what envsonar printed
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: envsonar version and stack
+      placeholder: "0.3.8, Spring Boot 3 / Next.js 15 / Laravel 11"

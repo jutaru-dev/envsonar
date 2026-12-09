@@ -1,0 +1,17 @@
+name: Crash or other bug
+description: envsonar failed, hung, or the GitHub Action misbehaved
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command, the output (with `ENVSONAR_DEBUG=1` for a stack trace) and what you expected.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: envsonar version, Node version, OS
+      placeholder: "0.3.8, Node 22, Ubuntu (GitHub Actions)"
