@@ -355,6 +355,8 @@ test("pathological files are scanned in linear time: runs of [, x.y., generics, 
     ["a.rs", "#[arg(env = \"A\")]".repeat(big / 17)],
     ["a.cpp", "if (const a b = getenv(\"X\"".repeat(big / 26)],
     ["A.java", "@Value(\"${".repeat(big / 10)],
+    ["application.yml", "a:\n ".repeat(big / 4)],
+    ["a.go", ".BindEnv(\"a\", \"B\"".repeat(big / 18) + "\nviper.AutomaticEnv()"],
   ];
   for (const [file, text] of cases) {
     const start = performance.now();

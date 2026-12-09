@@ -5,7 +5,7 @@
  * naming them. A key from this list in .env.example is never reported as unused once the matching
  * dependency (or compose image) is found.
  *
- * markers: `npm:<pkg>`, `py:<pkg>`, `composer:<pkg>`, `nuget:<pkg>`, `gem:<pkg>`, `image:<name>` (or `image:<org>/<name>`), `dotnet`, `compose`;
+ * markers: `npm:<pkg>`, `py:<pkg>`, `composer:<pkg>`, `nuget:<pkg>`, `gem:<pkg>`, `maven:<artifactId>`, `go:<module>`, `cargo:<crate>`, `image:<name>` (or `image:<org>/<name>`), `dotnet`, `compose`;
  * a trailing `*` matches a prefix.
  *
  * @type {{ source: string, markers: string[], keys: string[] }[]}
@@ -56,6 +56,14 @@ export const PROFILES = [
       "MAILGUN_INGRESS_SIGNING_KEY", "MANDRILL_INGRESS_API_KEY", "POSTMARK_INGRESS_*",
     ],
   },
+  {
+    // relaxed binding: any Spring Boot property from the environment (SPRING_DATASOURCE_URL, SERVER_PORT, LOGGING_LEVEL_ROOT)
+    source: "Spring Boot",
+    markers: ["maven:spring-boot*"],
+    keys: ["SPRING_*", "SERVER_*", "MANAGEMENT_*", "LOGGING_*", "DEBUG", "TRACE", "JAVA_OPTS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS"],
+  },
+  { source: "Quarkus", markers: ["maven:quarkus*"], keys: ["QUARKUS_*", "JAVA_OPTS", "JAVA_OPTS_APPEND", "JAVA_TOOL_OPTIONS"] },
+  { source: "Micronaut", markers: ["maven:micronaut-*"], keys: ["MICRONAUT_*", "DATASOURCES_*", "JAVA_OPTS", "JAVA_TOOL_OPTIONS"] },
   { source: "Sidekiq", markers: ["gem:sidekiq"], keys: ["REDIS_URL", "REDIS_PROVIDER", "SIDEKIQ_*"] },
   { source: "libvips", markers: ["gem:ruby-vips", "gem:image_processing", "py:pyvips", "npm:sharp"], keys: ["VIPS_*"] },
   {

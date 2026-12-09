@@ -313,3 +313,34 @@ test("keys used only by a shell entrypoint or a Ruby word list aren't unused; Ra
   const r = JSON.parse(cli(["--json"], dir).out);
   assert.deepEqual(r.findings.map((f) => `${f.code} ${f.key}`), ["unused STALE_KEY"]);
 });
+
+const unusedOnly = (files) => JSON.parse(cli(["--json"], project(files)).out).findings.map((f) => `${f.code} ${f.key}`);
+
+test("Spring Boot relaxed binding: properties, @ConfigurationProperties and the framework's own keys aren't unused", () => {
+  const findings = unusedOnly({
+    ".env.example": "SPRING_DATASOURCE_URL=\nAPP_JWT_SECRET=\nAPP_MAIL_HOST=\nMYSERVICE_BASEURL=\nSTALE_KEY=\n",
+    "pom.xml": "<project><dependencies><dependency><artifactId>spring-boot-starter-web</artifactId></dependency></dependencies></project>",
+    "src/main/resources/application.yml": "app:\n  jwt:\n    secret: dev-only\nmy-service:\n  base-url: http://localhost\n",
+    "src/main/java/MailProps.java": '@ConfigurationProperties(prefix = "app.mail")\npublic class MailProps { String host; }',
+  });
+  assert.deepEqual(findings, ["unused STALE_KEY"]);
+  assert.deepEqual(
+    unusedOnly({ ".env.example": "SERVER_PORT=\nSTALE_KEY=\n", "build.gradle.kts": 'plugins { id("org.springframework.boot") version "3.3.0" }' }),
+    ["unused STALE_KEY"],
+  );
+  // without Spring Boot, SERVER_PORT isn't explained by anything
+  assert.deepEqual(unusedOnly({ ".env.example": "SERVER_PORT=\n", "build.gradle.kts": 'dependencies { implementation("com.google.guava:guava:33.0") }' }), ["unused SERVER_PORT"]);
+});
+
+test("Viper AutomaticEnv with or without a prefix, BindEnv names; Rust config crate and envconfig prefixes", () => {
+  const go = 'viper.SetEnvPrefix("myapp")\nviper.AutomaticEnv()\nviper.BindEnv("db.host", "DATABASE_HOST")\nport := viper.GetInt("port")';
+  assert.deepEqual(unusedOnly({ ".env.example": "MYAPP_PORT=\nDATABASE_HOST=\nSTALE_KEY=\n", "main.go": go }), ["unused STALE_KEY"]);
+  const bare = 'viper.AutomaticEnv()\nurl := viper.GetString("redis.url")';
+  assert.deepEqual(unusedOnly({ ".env.example": "REDIS_URL=\nSTALE_KEY=\n", "main.go": bare }), ["unused STALE_KEY"]);
+  const rust = 'let s = Config::builder().add_source(Environment::with_prefix("APP").separator("__")).build()?;';
+  assert.deepEqual(unusedOnly({ ".env.example": "APP__DATABASE__URL=\nSTALE_KEY=\n", "src/main.rs": rust }), ["unused STALE_KEY"]);
+  assert.deepEqual(unusedOnly({ ".env.example": "SHOP_PORT=\nSTALE_KEY=\n", "main.go": 'envconfig.Process("shop", &cfg)' }), ["unused STALE_KEY"]);
+  // a BindEnv name is a read like any other: --list shows it
+  const listed = JSON.parse(cli(["--list", "--json"], project({ "main.go": go })).out).keys;
+  assert.ok(listed.DATABASE_HOST);
+});

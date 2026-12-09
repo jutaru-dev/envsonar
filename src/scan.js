@@ -621,12 +621,89 @@ function matching(text, from, open, close) {
   return text.length;
 }
 
-/** Struct tags of caarlos0/env and kelseyhightower/envconfig: `env:"PORT" envDefault:"3000"`. @param {string} text @param {Sink} sink */
+/**
+ * A config library that reads every variable under a prefix: Viper `SetEnvPrefix("app")` + `AutomaticEnv()`,
+ * the Rust config crate `Environment::with_prefix("APP")`. The keys aren't named in code, so documented
+ * keys under the prefix count as used.
+ *
+ * @param {Sink} sink
+ * @param {string} source
+ * @param {string} prefix as written in code: `app`, `APP_`, `app.mail`
+ */
+function envPrefix(sink, source, prefix) {
+  const upper = prefix.toUpperCase().replace(/[.-]/g, "_").replace(/_*$/, "_");
+  sink.mark(`envprefix:${source}|${upper}`);
+  // Spring drops dashes instead: my-app.mail → MYAPP_MAIL_
+  if (prefix.includes("-")) sink.mark(`envprefix:${source}|${prefix.toUpperCase().replace(/-/g, "").replace(/\./g, "_").replace(/_*$/, "_")}`);
+}
+
+/**
+ * Spring's relaxed binding: every property in application.yml / .properties can come from the environment,
+ * spring.datasource.url from SPRING_DATASOURCE_URL. Returns those names for each property the file sets.
+ *
+ * @param {string} text
+ * @returns {string[]}
+ */
+function springEnvNames(text) {
+  /** @type {string[]} */
+  const names = [];
+  /** @type {[number, string][]} */
+  const stack = [];
+  /** @param {string} path */
+  const add = (path) => {
+    const p = path.replace(/\[(\d+)\]/g, ".$1").toUpperCase();
+    names.push(p.replace(/[.-]/g, "_"), p.replace(/-/g, "").replace(/\./g, "_"));
+  };
+  for (const line of text.split("\n")) {
+    const prop = /^[ \t]*([A-Za-z][\w.\-[\]]{0,200})[ \t]*=/.exec(line);
+    if (prop) {
+      add(prop[1]);
+      continue;
+    }
+    const yaml = /^( *)([A-Za-z][\w.-]{0,200})[ \t]*:(?:[ \t]|$)/.exec(line);
+    if (!yaml) continue;
+    const indent = yaml[1].length;
+    while (stack.length && stack[stack.length - 1][0] >= indent) stack.pop();
+    stack.push([indent, yaml[2]]);
+    add(stack.map((s) => s[1]).join("."));
+  }
+  return names;
+}
+
+/**
+ * Spring `@ConfigurationProperties(prefix = "app.mail")`: APP_MAIL_HOST and the rest bind from the environment.
+ * Only on a top-level class: Micronaut nests classes whose prefix ("retry", "service") is relative to the outer one.
+ *
+ * @param {string} text
+ * @param {Sink} sink
+ */
+function jvmExtra(text, sink) {
+  for (const m of text.matchAll(/^@ConfigurationProperties\(\s*(?:(?:prefix|value)\s*=\s*)?"([\w.-]{1,100})"/gm)) {
+    envPrefix(sink, "Spring @ConfigurationProperties", m[1]);
+  }
+}
+
+/**
+ * Struct tags of caarlos0/env and kelseyhightower/envconfig: `env:"PORT" envDefault:"3000"`; envconfig's
+ * `Process("myapp", &cfg)` prefix; Viper's `BindEnv("key", "ENV_NAME")` and `SetEnvPrefix` + `AutomaticEnv`.
+ *
+ * @param {string} text
+ * @param {Sink} sink
+ */
 function goExtra(text, sink) {
   for (const m of text.matchAll(/`([^`\n]*)`/g)) {
     const tag = /(?:^|\s)(?:env|envconfig):"([A-Za-z_][A-Za-z0-9_]*)/.exec(m[1]);
     if (tag) sink.add(tag[1], sink.lineAt(m.index ?? 0), { optional: /\b(?:envDefault|default):"/.test(m[1]) });
   }
+  for (const m of text.matchAll(/\benvconfig\.(?:Process|MustProcess)\(\s*"([\w-]{1,60})"/g)) envPrefix(sink, "envconfig", m[1]);
+  // Viper: the explicit names of BindEnv("db.host", "DB_HOST", "DATABASE_HOST") are read when set; the config file covers the rest
+  for (const m of text.matchAll(/\.BindEnv\(\s*"[^"\n]{1,100}"((?:\s*,\s*"[A-Za-z_][A-Za-z0-9_]*")+)\s*\)/g)) {
+    for (const name of m[1].matchAll(/"([A-Za-z_][A-Za-z0-9_]*)"/g)) sink.add(name[1], sink.lineAt(m.index ?? 0), { optional: true });
+  }
+  if (!/\.AutomaticEnv\(\s*\)/.test(text)) return;
+  const prefix = /\.SetEnvPrefix\(\s*"([\w-]{1,60})"\s*\)/.exec(text);
+  if (prefix) envPrefix(sink, "Viper", prefix[1]);
+  else for (const m of text.matchAll(/\bviper\.Get\w{0,20}\(\s*"([\w.-]{1,100})"/g)) sink.mark(`envkey:${m[1].toUpperCase().replace(/[.-]/g, "_")}`);
 }
 
 /**
@@ -637,6 +714,9 @@ function goExtra(text, sink) {
  * @param {Sink} sink
  */
 function rustExtra(text, sink) {
+  // the config crate and Figment read every variable under a prefix: APP__DATABASE__URL, APP_PORT
+  for (const m of text.matchAll(/\bEnvironment::with_prefix\(\s*"([\w-]{1,60})"/g)) envPrefix(sink, "config crate", m[1]);
+  for (const m of text.matchAll(/\bEnv::prefixed\(\s*"([\w-]{1,60})"/g)) envPrefix(sink, "Figment", m[1]);
   for (const m of text.matchAll(/#\[(?:arg|clap)\(([^\]]{0,600})\]/g)) {
     const env = /\benv\s*=\s*"([A-Za-z_][A-Za-z0-9_]*)"/.exec(m[1]);
     if (!env) continue;
@@ -744,7 +824,7 @@ export const LANGUAGES = [
     comments: COMMENT_STYLES.ruby,
     patterns: RUBY_PATTERNS,
     // `%w[SMTP_HOST SMTP_PORT].each { |k| ENV[k] }`: names read through a word list
-    mentions: (text) => [...text.matchAll(/%[wWiI][[({]([^\])}]{0,2000})[\])}]/g)].flatMap((m) => m[1].match(/\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/g) ?? []),
+    mentions: (text) => [...text.matchAll(/%[wWiI][[({]([^[\](){}%]{0,2000})[\])}]/g)].flatMap((m) => m[1].match(/\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/g) ?? []),
   },
   {
     // Rails reads config/database.yml, storage.yml, cable.yml through ERB: `<%= ENV.fetch("DB_HOST") { "localhost" } %>`
@@ -781,6 +861,7 @@ export const LANGUAGES = [
     name: "Java / Kotlin / Scala",
     test: byExt(".java", ".kt", ".kts", ".groovy", ".scala"),
     comments: COMMENT_STYLES.rust,
+    extra: jvmExtra,
     patterns: [
       { re: re(String.raw`\bSystem\.getenv\(\s*\)\s*\.\s*getOrDefault\(\s*"${K}"`), optional: true },
       // a fallback or null check wraps the read: requireNonNullElse(System.getenv("X"), "1"), Optional.ofNullable(...), getenv("X") != null
@@ -851,6 +932,8 @@ export const LANGUAGES = [
     test: byName(/^(?:application|bootstrap)(?:-[\w-]+)?\.(?:properties|ya?ml)$/i),
     comments: COMMENT_STYLES.yaml,
     patterns: [{ re: re(String.raw`\$\{${UPPER_K}:`), optional: true }, { re: re(String.raw`\$\{${UPPER_K}\}`) }],
+    // relaxed binding: SPRING_DATASOURCE_URL in the environment overrides spring.datasource.url
+    mentions: springEnvNames,
   },
   {
     name: "C / C++",
@@ -1343,6 +1426,15 @@ export function scanProject(root, options = {}) {
     const hit = keyMatcher(profile.markers);
     if (all.some(hit)) result.implicit.push({ source: profile.source, keys: profile.keys });
   }
+  // config libraries reading a whole prefix (`envprefix:Viper|APP_`) or keys named only as config paths (`envkey:DB_HOST`)
+  /** @type {Map<string, string[]>} */
+  const bySource = new Map();
+  for (const m of all) {
+    const prefixed = /^envprefix:(.+)\|(.+)$/.exec(m);
+    const [source, key] = prefixed ? [prefixed[1], `${prefixed[2]}*`] : m.startsWith("envkey:") ? ["Viper", m.slice(7)] : [];
+    if (source && key) bySource.set(source, [...(bySource.get(source) ?? []), key]);
+  }
+  for (const [source, keys] of bySource) result.implicit.push({ source, keys });
 
   if (options.workspaces !== false) {
     for (const dir of workspaceDeps(root)) {
@@ -1457,6 +1549,7 @@ function readManifest(name, full, rel, markers, provided) {
   const lower = name.toLowerCase();
   const isManifest =
     lower === "package.json" || lower === "composer.json" || lower === "pyproject.toml" || lower === "pipfile" || lower === "gemfile" ||
+    lower === "pom.xml" || /^build\.gradle(?:\.kts)?$/.test(lower) || lower === "go.mod" || lower === "cargo.toml" ||
     /^requirements.*\.txt$/.test(lower) || /\.(?:cs|fs|vb)proj$/.test(lower) || /^appsettings(?:\.[\w-]+)?\.json$/.test(lower);
   if (!isManifest) return;
   let text;
@@ -1471,6 +1564,17 @@ function readManifest(name, full, rel, markers, provided) {
     for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "require", "require-dev"]) {
       for (const dep of Object.keys(json?.[field] ?? {})) markers.add(`${kind}:${dep}`);
     }
+  } else if (lower === "pom.xml") {
+    for (const m of text.matchAll(/<artifactId>\s*([\w.-]+)\s*<\/artifactId>/g)) markers.add(`maven:${m[1]}`);
+  } else if (lower.startsWith("build.gradle")) {
+    // "org.springframework.boot:spring-boot-starter-web:3.2.0", plugin id "org.springframework.boot"
+    for (const m of text.matchAll(/["']([\w.-]+):([\w.-]+)(?::[^"'\s]*)?["']/g)) markers.add(`maven:${m[2]}`);
+    if (/\bid\s*\(?\s*["']org\.springframework\.boot["']/.test(text)) markers.add("maven:spring-boot");
+    if (/\bid\s*\(?\s*["']io\.quarkus["']/.test(text)) markers.add("maven:quarkus");
+  } else if (lower === "go.mod") {
+    for (const m of text.matchAll(/^\s*(?:require\s+)?([\w.-]+\.[\w]+\/[\w./-]+)\s+v\d/gm)) markers.add(`go:${m[1]}`);
+  } else if (lower === "cargo.toml") {
+    for (const m of text.matchAll(/^\s*([\w-]+)\s*=\s*(?:"|\{)/gm)) markers.add(`cargo:${m[1]}`);
   } else if (lower === "gemfile") {
     for (const m of text.matchAll(/^[ \t]*gem[ \t(]+['"]([\w.-]+)['"]/gm)) markers.add(`gem:${m[1]}`);
   } else if (/\.(?:cs|fs|vb)proj$/.test(lower)) {
