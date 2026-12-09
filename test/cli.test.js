@@ -302,3 +302,14 @@ test("a key filled into another value (${HOST}) is used, not unused", () => {
   assert.doesNotMatch(r.out, /HOST\s+documented but never read/);
   assert.match(r.out, /SELF\s+documented but never read/);
 });
+
+test("keys used only by a shell entrypoint or a Ruby word list aren't unused; Rails reads SECRET_KEY_BASE", () => {
+  const dir = project({
+    ".env.example": "SMTPD_PORT=\nIG_VERIFY_TOKEN=\nSECRET_KEY_BASE=\nSTALE_KEY=\n",
+    "docker/run.sh": 'if [ ! -z $SMTPD_PORT ]; then ./manage.py smtpd --port ${SMTPD_PORT}; fi\n',
+    "app/hooks.rb": "%w[IG_VERIFY_TOKEN OTHER_TOKEN].any? { |k| ENV[k] == token }\n",
+    Gemfile: "source 'https://rubygems.org'\ngem 'rails', '~> 7.1'\n",
+  });
+  const r = JSON.parse(cli(["--json"], dir).out);
+  assert.deepEqual(r.findings.map((f) => `${f.code} ${f.key}`), ["unused STALE_KEY"]);
+});

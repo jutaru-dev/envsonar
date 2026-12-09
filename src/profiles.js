@@ -5,7 +5,7 @@
  * naming them. A key from this list in .env.example is never reported as unused once the matching
  * dependency (or compose image) is found.
  *
- * markers: `npm:<pkg>`, `py:<pkg>`, `composer:<pkg>`, `nuget:<pkg>`, `image:<name>`, `dotnet`, `compose`;
+ * markers: `npm:<pkg>`, `py:<pkg>`, `composer:<pkg>`, `nuget:<pkg>`, `gem:<pkg>`, `image:<name>` (or `image:<org>/<name>`), `dotnet`, `compose`;
  * a trailing `*` matches a prefix.
  *
  * @type {{ source: string, markers: string[], keys: string[] }[]}
@@ -38,7 +38,7 @@ export const PROFILES = [
   },
   {
     source: "AWS SDK",
-    markers: ["npm:aws-sdk", "npm:@aws-sdk/*", "py:boto3", "py:botocore", "composer:aws/aws-sdk-php", "nuget:AWSSDK.*"],
+    markers: ["npm:aws-sdk", "npm:@aws-sdk/*", "py:boto3", "py:botocore", "composer:aws/aws-sdk-php", "nuget:AWSSDK.*", "gem:aws-sdk-*"],
     keys: ["AWS_*"],
   },
   {
@@ -46,7 +46,18 @@ export const PROFILES = [
     markers: ["npm:firebase-admin", "npm:@google-cloud/*", "py:google-cloud-*", "py:firebase-admin", "nuget:Google.Cloud.*"],
     keys: ["GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "FIREBASE_CONFIG"],
   },
-  { source: "Sentry", markers: ["npm:@sentry/*", "py:sentry-sdk", "composer:sentry/*", "nuget:Sentry*"], keys: ["SENTRY_*"] },
+  { source: "Sentry", markers: ["npm:@sentry/*", "py:sentry-sdk", "composer:sentry/*", "nuget:Sentry*", "gem:sentry-*"], keys: ["SENTRY_*"] },
+  {
+    // guides.rubyonrails.org: secret_key_base, credentials, Action Mailbox ingresses, Puma and Bundler read these on their own
+    source: "Rails",
+    markers: ["gem:rails", "gem:railties"],
+    keys: [
+      "SECRET_KEY_BASE", "RAILS_*", "DATABASE_URL", "PORT", "PIDFILE", "WEB_CONCURRENCY", "BUNDLE_*",
+      "MAILGUN_INGRESS_SIGNING_KEY", "MANDRILL_INGRESS_API_KEY", "POSTMARK_INGRESS_*",
+    ],
+  },
+  { source: "Sidekiq", markers: ["gem:sidekiq"], keys: ["REDIS_URL", "REDIS_PROVIDER", "SIDEKIQ_*"] },
+  { source: "libvips", markers: ["gem:ruby-vips", "gem:image_processing", "py:pyvips", "npm:sharp"], keys: ["VIPS_*"] },
   {
     source: "libpq",
     markers: ["npm:pg", "npm:postgres", "py:psycopg", "py:psycopg2", "py:psycopg2-binary", "py:asyncpg"],
@@ -127,7 +138,7 @@ export const PROFILES = [
   { source: "keycloak image", markers: ["image:keycloak"], keys: ["KC_*", "KEYCLOAK_*"] },
   { source: "clickhouse image", markers: ["image:clickhouse-server"], keys: ["CLICKHOUSE_*"] },
   { source: "elasticsearch image", markers: ["image:elasticsearch"], keys: ["ELASTIC_*", "ES_JAVA_OPTS"] },
-  { source: "mssql image", markers: ["image:mssql-server"], keys: ["MSSQL_*", "ACCEPT_EULA", "SA_PASSWORD"] },
+  { source: "mssql image", markers: ["image:mssql-server", "image:mssql/server", "image:azure-sql-edge"], keys: ["MSSQL_*", "ACCEPT_EULA", "SA_PASSWORD"] },
   { source: "grafana image", markers: ["image:grafana"], keys: ["GF_*"] },
   { source: "mailpit image", markers: ["image:mailpit"], keys: ["MP_*"] },
   { source: "n8n image", markers: ["image:n8n"], keys: ["N8N_*"] },

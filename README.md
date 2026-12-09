@@ -69,9 +69,13 @@ Errors fail the run; `--strict` makes warnings fail too. Reports contain key nam
 | **Python** | `os.getenv`, `os.environ[...]`, `.get` / `.setdefault`, aliases such as `env = dict(os.environ)`; **pydantic-settings** fields with `env_prefix`, `alias` and `AliasChoices`, including mixins that inherit another settings class |
 | **Go** | `os.Getenv`, `os.LookupEnv`, struct tags `env:"X"` (caarlos0/env) and `envconfig:"X"` |
 | **PHP / Laravel** | `env("X", default)`, `getenv`, `$_ENV`; in `config/*.php` a stock driver key with no default (`env('POSTMARK_TOKEN')`) is optional, your own `env('STRIPE_SECRET_KEY')` is required; keys the framework and its packages read from their own config |
-| **Ruby · Rust** | `ENV["X"]`, `ENV.fetch`; `env::var`, `dotenvy::var`, `env!`, `option_env!` |
+| **Java · Kotlin · Scala** | `System.getenv("X")`, `System.getenv().get("X")`, `getOrDefault("X", …)` and Kotlin `?: "default"` (optional), Scala `sys.env("X")`, `sys.env.get` / `getOrElse`; **Typesafe Config** (Akka, Play) `${X}` and `${?X}` in `application.conf`; **Spring Boot, Quarkus, Micronaut** `${X}` and `${X:default}` in `application*.properties` / `application*.yml` / `bootstrap*`, `@Value("${X}")`. Lowercase `${app.name}` is a property, not a variable |
+| **C · C++** | `getenv`, `std::getenv`, `secure_getenv`, `_wgetenv`, `_dupenv_s`, `getenv_s`, Windows `GetEnvironmentVariable`, Qt `qgetenv` / `qEnvironmentVariable`; a read the code tests first (`if (const char* v = getenv("X"))`, `getenv("X") ? … : …`) is optional |
+| **Swift · Dart · Elixir** | `ProcessInfo.processInfo.environment["X"]`, Vapor `Environment.get("X")`; `Platform.environment['X']`, flutter_dotenv `dotenv.env['X']` / `dotenv.get`, `String.fromEnvironment` (`--dart-define-from-file=.env`); `System.get_env("X")`, `System.fetch_env!`, and helpers such as `get_var_from_path_or_env(dir, "X")`. A `??`, `\|\|`, `fallback:`, `defaultValue:` or second argument makes the key optional |
+| **Ruby · Rails** | `ENV["X"]`, `ENV.fetch`, also inside ERB in `config/*.yml` and `.erb` views; names in a `%w[SMTP_HOST SMTP_PORT]` list count as used; keys Rails, Action Mailbox and Puma read on their own (`SECRET_KEY_BASE`, `RAILS_*`) |
+| **Rust** | `env::var`, `dotenvy::var`, `env!`, `option_env!`, `var("X")` after `use std::env::var`; **clap** `#[arg(long, env = "X")]`, optional with a default or an `Option<…>` / `bool` field; `.ok()`, `.is_ok()`, `.unwrap_or(…)` make a read optional |
 | **Prisma** | `env("DATABASE_URL")` in `schema.prisma` and `prisma.config.ts` |
-| **Docker Compose** | `${X}`, `${X:-default}`, `${X:?error}`, nested `${A:-${B}}`, `$X` (`$${X}` is an escape and is skipped); `environment:` entries supply the app with values |
+| **Docker Compose** | `${X}`, `${X:-default}`, `${X:?error}`, nested `${A:-${B}}`, `$X` (`$${X}` is an escape and is skipped); `$X` in shell scripts (`docker/run.sh`, `entrypoint.sh`) counts as a use; `environment:` entries supply the app with values |
 | **your own helpers** | `env("X")`, `requireEnv("X")`, `this.getConfigValue("X", fallback)`, Python `setting("X", default)`: any JS/TS or Python function that reads the variable named by its first parameter, directly or through another helper, wherever it is defined in the project |
 
 ### Variables nobody's code names
@@ -180,7 +184,11 @@ There are plenty of tools around `.env` files; pick the one that matches the job
 
 envsonar's focus is a mixed-stack repository and few false alarms: framework-specific config reads, implicit consumers, and defaults told apart from required keys.
 
-## Development
+## Contributing
+
+envsonar is young, and it gets better mostly from real projects. If it reports a key that is fine or misses one your code reads, please [open an issue](https://github.com/jutaru-dev/envsonar/issues/new/choose) with the few lines that read it: wrong results are the bugs that matter most here and are usually fixed within a day or two.
+
+Pull requests are very welcome, small ones too: a false alarm in your stack, a framework envsonar doesn't know yet, a clearer sentence. [CONTRIBUTING.md](CONTRIBUTING.md) shows where things are and how to add a read pattern.
 
 ```sh
 node --test                        # the whole suite, no install needed

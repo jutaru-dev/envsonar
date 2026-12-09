@@ -58,12 +58,18 @@ import { PROFILES } from "./profiles.js";
  *   a call whose first argument is an UPPER_SNAKE string literal; it's a read if `name` turns out to be a wrapper
  * @typedef {{ re: RegExp, call?: boolean, member?: boolean, optional?: boolean }} Pattern
  * @typedef {{ line: string[], block: [string, string][], quotes: string, multiline?: string, triple?: boolean, lineAfterSpace?: boolean }} CommentStyle
- * @typedef {{ name: string, test: (file: string) => boolean, comments?: CommentStyle, patterns: Pattern[], extra?: (text: string, sink: Sink, file: string) => void }} Language
+ * @typedef {{ name: string, test: (file: string) => boolean, comments?: CommentStyle, patterns: Pattern[], extra?: (text: string, sink: Sink, file: string) => void, mentions?: (text: string) => Iterable<string> }} Language
  */
 
 const K = String.raw`(?<key>[A-Za-z_][A-Za-z0-9_]*)`;
 const Q = String.raw`(?<q>['"\x60])`;
 const QS = String.raw`\k<q>`;
+/** a variable-style name: `${JWT_SECRET}` in Spring config is an env variable, `${app.name}` a property */
+const UPPER_K = String.raw`(?<key>[A-Z][A-Z0-9_]*)`;
+/** getenv and its variants in C and C++: std::getenv, secure_getenv, _wgetenv, Qt's qgetenv and qEnvironmentVariable */
+const C_GETENV = String.raw`(?<![\w.>])(?:std::|::)?(?:secure_getenv|getenv|_wgetenv|qgetenv|qEnvironmentVariable(?:IsSet|IsEmpty)?)`;
+/** a narrow or wide string literal prefix: "X", L"X", u8"X" */
+const C_STR = String.raw`(?:L|u8|u|U)?"`;
 const JS_ENV = String.raw`(?:process\.env|import\.meta\.env|Bun\.env)`;
 const NET_PATH = String.raw`(?<path>[A-Za-z_][\w.-]*(?::[\w.-]+)*)`;
 
@@ -88,6 +94,7 @@ const DELETION = /\b(?:delete|del)\s+(?:os\.)?$/;
 export const COMMENT_STYLES = {
   c: { line: ["//"], block: [["/*", "*/"]], quotes: "'\"`", multiline: "`" },
   rust: { line: ["//"], block: [["/*", "*/"]], quotes: '"' },
+  cpp: { line: ["//"], block: [["/*", "*/"]], quotes: "'\"" },
   python: { line: ["#"], block: [], quotes: "'\"", triple: true },
   ruby: { line: ["#"], block: [], quotes: "'\"" },
   php: { line: ["//", "#"], block: [["/*", "*/"]], quotes: "'\"" },
@@ -623,6 +630,29 @@ function goExtra(text, sink) {
 }
 
 /**
+ * Rust: clap arguments filled from the environment, `#[arg(long, env = "PORT", default_value_t = 8080)]`, optional
+ * with a default or an `Option<…>`, `bool` or `Vec<…>` field; and a bare `var("X")` after `use std::env::var`.
+ *
+ * @param {string} text
+ * @param {Sink} sink
+ */
+function rustExtra(text, sink) {
+  for (const m of text.matchAll(/#\[(?:arg|clap)\(([^\]]{0,600})\]/g)) {
+    const env = /\benv\s*=\s*"([A-Za-z_][A-Za-z0-9_]*)"/.exec(m[1]);
+    if (!env) continue;
+    const end = (m.index ?? 0) + m[0].length;
+    // the field this attribute belongs to, past further attributes and doc comments
+    const field = /^(?:\s*(?:#\[[^\]]{0,600}\]|\/\/[^\n]*))*\s*(?:pub(?:\([\w:]+\))?\s+)?\w+\s*:\s*(\w+)/.exec(text.slice(end, end + 1500));
+    const optional = /\bdefault_value|\bdefault_missing_value/.test(m[1]) || /^(?:Option|bool|Vec)$/.test(field?.[1] ?? "");
+    sink.add(env[1], sink.lineAt((m.index ?? 0) + m[0].indexOf(env[0])), { optional });
+  }
+  if (!/\buse\s+std::env::(?:var\b|\{[^}]*\bvar\b)/.test(text)) return;
+  for (const m of text.matchAll(/(?<![\w.:])var(?:_os)?\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\)(\s*\.\s*(?:ok|is_ok|is_err|is_some|is_none|unwrap_or\w*|map_or\w*)\b)?/g)) {
+    sink.add(m[1], sink.lineAt(m.index ?? 0), { optional: Boolean(m[2]) });
+  }
+}
+
+/**
  * Compose files: `environment:` entries give the container a value, so the app needs no .env entry for them;
  * the images in use tell which variables are read implicitly (postgres reads POSTGRES_PASSWORD).
  *
@@ -634,8 +664,12 @@ function composeExtra(text, sink, file) {
   sink.mark("compose");
   // [ \t]*, not \s*: with the m flag \s* would run over every following blank line, quadratic on a file of blank lines
   for (const m of text.matchAll(/^[ \t]*image:[ \t]*["']?([^\s"'#]+)/gm)) {
-    const name = m[1].split("/").pop()?.split(/[:@]/)[0];
-    if (name) sink.mark(`image:${name.toLowerCase()}`);
+    const parts = m[1].split(/[:@]/)[0].toLowerCase().split("/");
+    const name = parts.pop();
+    if (!name) continue;
+    sink.mark(`image:${name}`);
+    // `mcr.microsoft.com/mssql/server`: the last segment alone is too generic to name the image
+    if (parts.length) sink.mark(`image:${parts.pop()}/${name}`);
   }
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
@@ -650,6 +684,12 @@ function composeExtra(text, sink, file) {
     }
   }
 }
+
+/** @type {Pattern[]} */
+const RUBY_PATTERNS = [
+  { re: re(String.raw`\bENV\[\s*${Q}${K}${QS}\s*\]`), member: true },
+  { re: re(String.raw`\bENV\.fetch\(\s*${Q}${K}${QS}`), call: true },
+];
 
 /** @type {Language[]} */
 export const LANGUAGES = [
@@ -702,19 +742,128 @@ export const LANGUAGES = [
     name: "Ruby",
     test: byExt(".rb", ".rake"),
     comments: COMMENT_STYLES.ruby,
-    patterns: [
-      { re: re(String.raw`\bENV\[\s*${Q}${K}${QS}\s*\]`), member: true },
-      { re: re(String.raw`\bENV\.fetch\(\s*${Q}${K}${QS}`), call: true },
-    ],
+    patterns: RUBY_PATTERNS,
+    // `%w[SMTP_HOST SMTP_PORT].each { |k| ENV[k] }`: names read through a word list
+    mentions: (text) => [...text.matchAll(/%[wWiI][[({]([^\])}]{0,2000})[\])}]/g)].flatMap((m) => m[1].match(/\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/g) ?? []),
+  },
+  {
+    // Rails reads config/database.yml, storage.yml, cable.yml through ERB: `<%= ENV.fetch("DB_HOST") { "localhost" } %>`
+    name: "ERB templates and YAML",
+    test: (file) => /\.(?:erb|ya?ml)$/i.test(file),
+    comments: COMMENT_STYLES.yaml,
+    patterns: RUBY_PATTERNS,
+  },
+  {
+    // entrypoint and run scripts: `$SMTPD_PORT` counts as a use of a documented key, never as an undocumented one
+    name: "Shell scripts",
+    test: (file) => /\.(?:sh|bash)$/i.test(file) || /^(?:docker-)?entrypoint$/i.test(file),
+    comments: COMMENT_STYLES.yaml,
+    patterns: [],
+    mentions: (text) => [...text.matchAll(/\$\{?([A-Z][A-Z0-9_]*)/g)].map((m) => m[1]),
   },
   {
     name: "Rust",
     test: byExt(".rs"),
     comments: COMMENT_STYLES.rust,
     patterns: [
+      // `env::var("X").ok()`, `.is_ok()`, `.unwrap_or(...)`: the code copes without it
+      {
+        re: re(String.raw`\b(?:env|dotenvy?)::var(?:_os)?\(\s*"${K}"\s*\)\s*\.\s*(?:ok|is_ok|is_err|is_some|is_none|unwrap_or\w*|map_or\w*)\b`),
+        optional: true,
+      },
       { re: re(String.raw`\b(?:env|dotenvy?)::var(?:_os)?\(\s*"${K}"`), call: true },
       { re: re(String.raw`\benv!\(\s*"${K}"`) },
       { re: re(String.raw`\boption_env!\(\s*"${K}"`), optional: true },
+    ],
+    extra: rustExtra,
+  },
+  {
+    name: "Java / Kotlin / Scala",
+    test: byExt(".java", ".kt", ".kts", ".groovy", ".scala"),
+    comments: COMMENT_STYLES.rust,
+    patterns: [
+      { re: re(String.raw`\bSystem\.getenv\(\s*\)\s*\.\s*getOrDefault\(\s*"${K}"`), optional: true },
+      // a fallback or null check wraps the read: requireNonNullElse(System.getenv("X"), "1"), Optional.ofNullable(...), getenv("X") != null
+      {
+        re: re(String.raw`\b(?:requireNonNullElse(?:Get)?|ofNullable|firstNonNull|defaultIfBlank|defaultIfEmpty|defaultString|toString)\(\s*System\.getenv\(\s*"${K}"`),
+        optional: true,
+      },
+      { re: re(String.raw`\bSystem\.getenv\(\s*"${K}"\s*\)\s*(?:[!=]=\s*null\b|\?\.)`), optional: true },
+      // Kotlin declares it nullable: `val port: String? = System.getenv("X")`
+      { re: re(String.raw`:\s*String\?\s*=\s*System\.getenv\(\s*"${K}"`), optional: true },
+      { re: re(String.raw`\bSystem\.getenv\(\s*(?:\)\s*\.\s*get\(\s*)?"${K}"`), call: true },
+      // Spring `@Value("${JWT_SECRET}")`; `${JWT_SECRET:dev}` has a default. Lowercase `${app.name}` is a property, not a variable
+      { re: re(String.raw`@Value\(\s*"\$\{${UPPER_K}:`), optional: true },
+      { re: re(String.raw`@Value\(\s*"\$\{${UPPER_K}\}`) },
+      // Scala: `sys.env("X")` throws without it; `.get` returns an Option, `.getOrElse` has a default
+      { re: re(String.raw`\bsys\.env\.(?:get|getOrElse|contains)\(\s*"${K}"`), optional: true },
+      { re: re(String.raw`\bsys\.env\(\s*"${K}"`) },
+    ],
+  },
+  {
+    // Typesafe Config (Akka, Play): `${?DB_URL}` overrides from the environment if set, `${DB_URL}` requires it
+    name: "HOCON config",
+    test: byName(/^(?:application|reference)(?:[.-][\w-]+)?\.conf$/i),
+    comments: COMMENT_STYLES.php,
+    patterns: [{ re: re(String.raw`\$\{\?${UPPER_K}\}`), optional: true }, { re: re(String.raw`\$\{${UPPER_K}\}`) }],
+  },
+  {
+    name: "Swift",
+    test: byExt(".swift"),
+    comments: COMMENT_STYLES.rust,
+    patterns: [
+      { re: re(String.raw`\bProcessInfo\.processInfo\.environment\[\s*"${K}"\s*\]`), member: true },
+      // Vapor's `Environment.get("X")`
+      { re: re(String.raw`\bEnvironment\.get\(\s*"${K}"`), call: true },
+      { re: re(String.raw`(?<![\w.])getenv\(\s*"${K}"`), call: true },
+    ],
+  },
+  {
+    name: "Dart / Flutter",
+    test: byExt(".dart"),
+    comments: COMMENT_STYLES.c,
+    patterns: [
+      { re: re(String.raw`\bPlatform\.environment\[\s*${Q}${K}${QS}\s*\]`), member: true },
+      { re: re(String.raw`\bPlatform\.environment\.containsKey\(\s*${Q}${K}${QS}`), optional: true },
+      // flutter_dotenv / dotenv: `dotenv.env['X']`, `dotenv.get('X', fallback: …)`, `dotenv.maybeGet('X')`
+      { re: re(String.raw`\bdotenv\.env\[\s*${Q}${K}${QS}\s*\]`), member: true },
+      { re: re(String.raw`\bdotenv\.maybeGet\(\s*${Q}${K}${QS}`), optional: true },
+      { re: re(String.raw`\bdotenv\.get\(\s*${Q}${K}${QS}`), call: true },
+      // `--dart-define` / `--dart-define-from-file=.env` values; a `defaultValue:` makes it optional
+      { re: re(String.raw`\b(?:String|int|bool)\.fromEnvironment\(\s*${Q}${K}${QS}`), call: true },
+    ],
+  },
+  {
+    name: "Elixir",
+    test: byExt(".ex", ".exs"),
+    comments: COMMENT_STYLES.ruby,
+    patterns: [
+      // `System.fetch_env("X")` returns {:ok, v} | :error, so the code handles a missing key
+      { re: re(String.raw`\bSystem\.fetch_env\(\s*"${K}"`), optional: true },
+      { re: re(String.raw`\bSystem\.(?:get_env|fetch_env!)\(\s*"${K}"`), call: true },
+      // the project's own helpers around it: `get_var_from_path_or_env(config_dir, "SECRET_KEY_BASE")`, `get_bool_env("X", true)`
+      { re: re(String.raw`(?<![\w.:])(?=[a-z_]*env)[a-z_]+[?!]?\(\s*(?:[\w.@]{1,60},\s*)?"${UPPER_K}"`), call: true },
+    ],
+  },
+  {
+    // Spring Boot, Quarkus and Micronaut fill `${DB_URL}` / `${DB_URL:jdbc:...}` from the environment
+    name: "Spring / Quarkus / Micronaut config",
+    test: byName(/^(?:application|bootstrap)(?:-[\w-]+)?\.(?:properties|ya?ml)$/i),
+    comments: COMMENT_STYLES.yaml,
+    patterns: [{ re: re(String.raw`\$\{${UPPER_K}:`), optional: true }, { re: re(String.raw`\$\{${UPPER_K}\}`) }],
+  },
+  {
+    name: "C / C++",
+    test: byExt(".c", ".h", ".cc", ".cpp", ".cxx", ".c++", ".hpp", ".hh", ".hxx", ".ino", ".m", ".mm"),
+    comments: COMMENT_STYLES.cpp,
+    patterns: [
+      // a read the code tests before use is optional: `if (const char* v = getenv("X"))`, `getenv("X") ? ... : ...`
+      { re: re(String.raw`\bif\s*\(\s*(?:const\s+)?(?:[\w:]{1,60}\s*\*?\s*\w{1,60}\s*=\s*)?${C_GETENV}\(\s*${C_STR}${K}"\s*\)\s*\)`), optional: true },
+      { re: re(String.raw`${C_GETENV}\(\s*${C_STR}${K}"\s*\)\s*\?(?![?:.])`), optional: true },
+      { re: re(String.raw`${C_GETENV}\(\s*${C_STR}${K}"`), call: true },
+      // the name is the last argument: _dupenv_s(&buf, &len, "X"), getenv_s(&len, buf, size, "X")
+      { re: re(String.raw`\b(?:_w?dupenv_s|getenv_s|_wgetenv_s)\([^;)"]{0,120},\s*${C_STR}${K}"`) },
+      { re: re(String.raw`\bGetEnvironmentVariable[AW]?\(\s*(?:TEXT\(\s*|_T\(\s*)?${C_STR}${K}"`) },
     ],
   },
   {
@@ -751,6 +900,8 @@ export const DEFAULT_IGNORE_KEYS = [
   "PYTHONPYCACHEPREFIX", "PYTHONNOUSERSITE", "PYTHONUSERBASE", "PYTHONSAFEPATH", "PYTHONDEVMODE", "PYTHONTRACEMALLOC",
   "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
   "CARGO_*", "VITEST", "VITEST_*", "JEST_WORKER_ID",
+  // set by the JVM, the desktop session and the dynamic linker; C, C++ and Java programs read them
+  "JAVA_HOME", "DISPLAY", "WAYLAND_DISPLAY", "XDG_*", "LD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_*",
   // telemetry opt-outs read by libraries (consoledonottrack.com, Scarf, Chroma)
   "DO_NOT_TRACK", "SCARF_NO_ANALYTICS", "ANONYMIZED_TELEMETRY",
   // set by GitHub Actions; GITHUB_CLIENT_ID or GITHUB_TOKEN of your app are not in this list
@@ -923,6 +1074,7 @@ export function extractFile(text, file) {
       lang.extra?.(code, sink, file);
       if (lang.name === "Python") for (const id of pyGuarded(code)) guarded.add(id);
       if (lang.name !== "Docker Compose") for (const m of code.matchAll(MENTION)) mentions.add(m[2]);
+      if (lang.mentions) for (const key of lang.mentions(code)) mentions.add(key);
     }
   }
   // a key defined by an env schema (zod, envalid, t3-env) takes its optionality from the schema alone
@@ -1304,7 +1456,7 @@ export function workspaceDeps(root) {
 function readManifest(name, full, rel, markers, provided) {
   const lower = name.toLowerCase();
   const isManifest =
-    lower === "package.json" || lower === "composer.json" || lower === "pyproject.toml" || lower === "pipfile" ||
+    lower === "package.json" || lower === "composer.json" || lower === "pyproject.toml" || lower === "pipfile" || lower === "gemfile" ||
     /^requirements.*\.txt$/.test(lower) || /\.(?:cs|fs|vb)proj$/.test(lower) || /^appsettings(?:\.[\w-]+)?\.json$/.test(lower);
   if (!isManifest) return;
   let text;
@@ -1319,6 +1471,8 @@ function readManifest(name, full, rel, markers, provided) {
     for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "require", "require-dev"]) {
       for (const dep of Object.keys(json?.[field] ?? {})) markers.add(`${kind}:${dep}`);
     }
+  } else if (lower === "gemfile") {
+    for (const m of text.matchAll(/^[ \t]*gem[ \t(]+['"]([\w.-]+)['"]/gm)) markers.add(`gem:${m[1]}`);
   } else if (/\.(?:cs|fs|vb)proj$/.test(lower)) {
     markers.add("dotnet");
     for (const m of text.matchAll(/<PackageReference\s+Include="([^"]+)"/g)) markers.add(`nuget:${m[1]}`);

@@ -20,9 +20,10 @@ Checks
   ! defaulted      read with a fallback, missing from .env.example (shown with --optional)
   ! empty / extra / duplicate keys in .env
 
-Understands .NET IConfiguration and appsettings.json, pydantic-settings, Go env tags,
-envalid and zod env schemas, Prisma, SvelteKit $env, Docker Compose, and the variables
-SDKs read on their own (AWS, OpenAI, Anthropic, Sentry, Auth.js, postgres image, …).
+Reads JS/TS, Python, Java, Kotlin, Scala, C#, Go, PHP, Ruby, Rust, C/C++, Swift, Dart, Elixir.
+Understands .NET IConfiguration and appsettings.json, pydantic-settings, Spring \${X} config,
+Go env tags, envalid and zod env schemas, Prisma, SvelteKit $env, Docker Compose, and the
+variables SDKs read on their own (AWS, OpenAI, Anthropic, Sentry, Auth.js, postgres image, …).
 
 Options
   --fix                   add undocumented keys to .env.example (creates it if needed)

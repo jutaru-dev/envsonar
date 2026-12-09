@@ -349,6 +349,12 @@ test("pathological files are scanned in linear time: runs of [, x.y., generics, 
     ["a.svelte", "Configure<".repeat(big / 10)],
     ["a.svelte", "import{".repeat(big / 7)],
     ["a.ts", "import { a as ".repeat(big / 14)],
+    ["a.ex", "aenv".repeat(big / 4)],
+    ["a.rb", "%w[".repeat(big / 3)],
+    ["a.rs", "#[arg(".repeat(big / 6)],
+    ["a.rs", "#[arg(env = \"A\")]".repeat(big / 17)],
+    ["a.cpp", "if (const a b = getenv(\"X\"".repeat(big / 26)],
+    ["A.java", "@Value(\"${".repeat(big / 10)],
   ];
   for (const [file, text] of cases) {
     const start = performance.now();

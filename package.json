@@ -40,7 +40,13 @@
     "pydantic-settings",
     "prisma",
     "docker-compose",
-    "laravel"
+    "laravel",
+    "spring-boot",
+    "java",
+    "cpp",
+    "kotlin",
+    "flutter",
+    "elixir"
   ],
   "author": "Jutaru (https://github.com/jutaru-dev)",
   "license": "MIT",
