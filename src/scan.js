@@ -54,10 +54,10 @@ import { PROFILES } from "./profiles.js";
  *   `import environment from "@server/utils/environment"` → { local: "environment", imported: "default", spec }
  * @typedef {{ name: string, direct: boolean, via: string[], defaultArg: boolean, line: number, endLine: number }} WrapperDef
  *   a function that reads the variable named by its first parameter: `env(key)`, `getConfigValue(key, fallback)`
- * @typedef {{ name: string, key: string, line: number, withArg: boolean, fallback: boolean }} KeyCall
+ * @typedef {{ name: string, key: string, line: number, withArg: boolean, fallback: boolean, member?: boolean }} KeyCall
  *   a call whose first argument is an UPPER_SNAKE string literal; it's a read if `name` turns out to be a wrapper
  * @typedef {{ re: RegExp, call?: boolean, member?: boolean, optional?: boolean }} Pattern
- * @typedef {{ line: string[], block: [string, string][], quotes: string, multiline?: string, triple?: boolean, lineAfterSpace?: boolean }} CommentStyle
+ * @typedef {{ line: string[], block: [string, string][], quotes: string, multiline?: string, triple?: boolean, lineAfterSpace?: boolean, regex?: boolean }} CommentStyle
  * @typedef {{ name: string, test: (file: string) => boolean, comments?: CommentStyle, patterns: Pattern[], extra?: (text: string, sink: Sink, file: string) => void, mentions?: (text: string) => Iterable<string> }} Language
  */
 
@@ -90,9 +90,13 @@ const ASSIGNMENT = /^\s*(?:=(?![=>])|[-+*%&|^]=|\/=|\?\?=|\|\|=|&&=|\+\+|--)/;
 /** `delete process.env.X`, `del os.environ["X"]` */
 const DELETION = /\b(?:delete|del)\s+(?:os\.)?$/;
 
+/** method names too common to tie `this.name("X")` to a helper in another file */
+const GENERIC_METHOD = /^(?:get|read|fetch|load|has|value|find|lookup|resolve|require)$/;
+
 /** @type {Record<string, CommentStyle>} */
 export const COMMENT_STYLES = {
   c: { line: ["//"], block: [["/*", "*/"]], quotes: "'\"`", multiline: "`" },
+  js: { line: ["//"], block: [["/*", "*/"]], quotes: "'\"`", multiline: "`", regex: true },
   rust: { line: ["//"], block: [["/*", "*/"]], quotes: '"' },
   cpp: { line: ["//"], block: [["/*", "*/"]], quotes: "'\"" },
   python: { line: ["#"], block: [], quotes: "'\"", triple: true },
@@ -134,6 +138,13 @@ export function stripComments(text, style) {
       i = j + 1;
       continue;
     }
+    if (style.regex && ch === "/" && text[i + 1] !== "/" && text[i + 1] !== "*" && regexMayStart(text, i)) {
+      const end = regexEnd(text, i);
+      if (end > 0) {
+        i = end;
+        continue;
+      }
+    }
     for (const open of style.line) {
       if (text.startsWith(open, i) && (!style.lineAfterSpace || i === 0 || /\s/.test(text[i - 1]))) {
         const end = text.indexOf("\n", i);
@@ -155,6 +166,40 @@ export function stripComments(text, style) {
     i++;
   }
   return out + text.slice(start);
+}
+
+/**
+ * Whether a `/` at `at` opens a JS regex literal rather than dividing: it does after an operator, an opening
+ * bracket or a keyword like `return`, not after a name, a number or a closing bracket.
+ *
+ * @param {string} text
+ * @param {number} at
+ */
+function regexMayStart(text, at) {
+  let j = at - 1;
+  while (j >= 0 && /\s/.test(text[j])) j--;
+  if (j < 0 || /[(,=:[!&|?{};+\-*%<>~^]/.test(text[j])) return true;
+  const word = /[A-Za-z_$]+$/.exec(text.slice(Math.max(0, j - 11), j + 1))?.[0];
+  return word !== undefined && /^(?:return|typeof|case|in|of|delete|void|throw|new|yield|await|instanceof|else|do)$/.test(word);
+}
+
+/**
+ * The offset just past a regex literal that opens at `at`, or -1 if it doesn't close on the same line within 500 characters.
+ *
+ * @param {string} text
+ * @param {number} at
+ */
+function regexEnd(text, at) {
+  let inClass = false;
+  // bounded: a minified line of `(/(/(/` would otherwise rescan to its end from every slash
+  for (let j = at + 1, end = Math.min(text.length, at + 500); j < end && text[j] !== "\n"; j++) {
+    const ch = text[j];
+    if (ch === "\\") j++;
+    else if (ch === "[") inClass = true;
+    else if (ch === "]") inClass = false;
+    else if (ch === "/" && !inClass) return j + 1;
+  }
+  return -1;
 }
 
 /**
@@ -396,7 +441,8 @@ function wrappers(text, sink, lang) {
       : /(?:\bself\.|(?<![\w.]))([A-Za-z_]\w*)\(\s*(['"])([A-Z][A-Z0-9_]+)\2\s*(,)?/g;
   for (const m of text.matchAll(call)) {
     const end = (m.index ?? 0) + m[0].length;
-    sink.call({ name: m[1], key: m[3], line: sink.lineAt(m.index ?? 0), withArg: Boolean(m[4]), fallback: FALLBACK_AFTER.test(text.slice(end - 1, end + 60)) });
+    const member = /^(?:this|self)\./.test(m[0]);
+    sink.call({ name: m[1], key: m[3], line: sink.lineAt(m.index ?? 0), withArg: Boolean(m[4]), fallback: FALLBACK_AFTER.test(text.slice(end - 1, end + 60)), ...(member ? { member } : {}) });
   }
 }
 
@@ -776,7 +822,7 @@ export const LANGUAGES = [
   {
     name: "JavaScript / TypeScript",
     test: byExt(".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".astro"),
-    comments: COMMENT_STYLES.c,
+    comments: COMMENT_STYLES.js,
     patterns: [
       { re: re(String.raw`\b${JS_ENV}\.${K}\b(?!\s*\()`), member: true },
       { re: re(String.raw`\b${JS_ENV}\[\s*${Q}${K}${QS}\s*\]`), member: true },
@@ -1387,8 +1433,13 @@ export function scanProject(root, options = {}) {
   }
   // a second argument is a fallback only for helpers that take one: getConfigValue(key, defaultValue), not requireEnv(key, error)
   const takesDefault = new Set(wrapperDefs.filter((w) => helpers.has(w.name) && w.defaultArg).map((w) => w.name));
+  // `this.get("X")` with a common method name is some other class's method unless the helper is in the same file
+  /** @type {Map<string, Set<string>>} */
+  const definedIn = new Map();
+  for (const w of wrapperDefs) definedIn.set(w.name, (definedIn.get(w.name) ?? new Set()).add(w.file));
   for (const c of calls) {
     if (!helpers.has(c.name) || ignored(c.key)) continue;
+    if (c.member && GENERIC_METHOD.test(c.name) && !definedIn.get(c.name)?.has(c.file)) continue;
     if (c.test) {
       result.testKeys.add(c.key);
       continue;

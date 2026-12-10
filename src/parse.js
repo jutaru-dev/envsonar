@@ -13,6 +13,8 @@
  */
 
 const COMMENTED = /^#\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=/;
+/** a .NET-style key commented out, `# Jwt__Key=` or `# AllowedHosts=*`: mixed case only with `__` or a camel hump, and `=` right after */
+const COMMENTED_NET = /^#\s*([A-Z][A-Za-z0-9]*(?:__[A-Za-z0-9]+)+|[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*)=/;
 
 const KEY = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
 
@@ -39,7 +41,7 @@ export function parseEnv(text) {
     const lineNo = i + 1;
     const raw = lines[i].trim();
     if (raw.startsWith("#")) {
-      const key = COMMENTED.exec(raw)?.[1];
+      const key = (COMMENTED.exec(raw) ?? COMMENTED_NET.exec(raw))?.[1];
       if (key && !commented.has(key)) commented.set(key, lineNo);
       continue;
     }

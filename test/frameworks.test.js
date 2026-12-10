@@ -356,6 +356,7 @@ test("pathological files are scanned in linear time: runs of [, x.y., generics, 
     ["a.cpp", "if (const a b = getenv(\"X\"".repeat(big / 26)],
     ["A.java", "@Value(\"${".repeat(big / 10)],
     ["application.yml", "a:\n ".repeat(big / 4)],
+    ["a.js", "(/".repeat(big / 2)],
     ["a.go", ".BindEnv(\"a\", \"B\"".repeat(big / 18) + "\nviper.AutomaticEnv()"],
   ];
   for (const [file, text] of cases) {
@@ -627,4 +628,31 @@ test("class-validator env classes: fields are keys, defaults and @IsOptional mak
 test("NestJS docs' EnvironmentVariables class", () => {
   const src = "class EnvironmentVariables {\n  @IsEnum(Environment)\n  NODE_ENV: Environment;\n\n  @IsNumber()\n  @Min(0)\n  PORT: number;\n}";
   assert.deepEqual(keys(src, "env.validation.ts"), ["NODE_ENV", "PORT"]);
+});
+
+test("a JS regex literal with // in it doesn't hide the rest of the line", () => {
+  const files = {
+    "a.js": [
+      String.raw`const isUrl = /https?:\/\//.test(x); const key = process.env.API_KEY;`,
+      "const half = a / b; // process.env.COMMENTED",
+      "const re = /[/]/; const t = process.env.TOKEN;",
+    ].join("\n"),
+  };
+  assert.deepEqual(findings(files, ""), ["undocumented API_KEY", "undocumented TOKEN"]);
+});
+
+test('this.get("X") in another file is not a call to an env helper named get', () => {
+  const files = {
+    "src/config.ts": 'export function get(name: string) { return process.env[name]; }\nexport const db = get("DATABASE_URL");',
+    "src/feature.ts": 'export class Flags { on() { return this.get("FEATURE_NAME"); } }',
+    "src/settings.ts": "class Settings {\n  get(key) { return process.env[key]; }\n  port() { return this.get(\"PORT\"); }\n}",
+  };
+  assert.deepEqual(findings(files, ""), ["undocumented DATABASE_URL", "undocumented PORT"]);
+});
+
+test("a commented-out .NET key in its own case documents it: # Jwt__Key=, # AllowedHosts=*", () => {
+  const ex = parseEnv("# Jwt__Key=dev\n# AllowedHosts=*\n# Note: set Mode=prod\n# Default = 5\n");
+  assert.deepEqual([...(ex.commented?.keys() ?? [])], ["Jwt__Key", "AllowedHosts"]);
+  const files = { "App.csproj": '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>', "Program.cs": 'var k = config["Jwt:Key"];' };
+  assert.deepEqual(findings(files, "# Jwt__Key=dev\n"), []);
 });
