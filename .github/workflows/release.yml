@@ -40,7 +40,8 @@ jobs:
       # trusted publishing needs npm 11.5.1 or later
       - run: npm install -g npm@11
 
-      - run: npm ci
+      # no runtime dependencies and no lockfile in git: just the compiler the type build needs, as in ci.yml
+      - run: npm install --no-save typescript@5.9.3 @types/node@22
       - run: npm test
       - run: npx tsc -p jsconfig.json
 
