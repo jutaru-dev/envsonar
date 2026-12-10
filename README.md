@@ -1,12 +1,32 @@
-# envsonar
+<h1 align="center">envsonar</h1>
 
-[![ci](https://github.com/jutaru-dev/envsonar/actions/workflows/ci.yml/badge.svg)](https://github.com/jutaru-dev/envsonar/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/@jutaru-dev/envsonar?color=2f74ff)](https://www.npmjs.com/package/@jutaru-dev/envsonar)
-![dependencies](https://img.shields.io/badge/dependencies-0-2f74ff)
-![node](https://img.shields.io/badge/node-%E2%89%A520-2f74ff)
-![license](https://img.shields.io/badge/license-MIT-2f74ff)
+<p align="center">
+  <b>Catches the env vars your code reads but <code>.env.example</code> forgot, and knows which ones your framework reads for you.</b>
+</p>
 
-**Catches the env vars your code reads but `.env.example` forgot — and knows which ones your framework reads for you.**
+<p align="center">
+  <a href="https://www.npmjs.com/package/@jutaru-dev/envsonar"><img src="https://img.shields.io/npm/v/@jutaru-dev/envsonar?color=2f74ff&label=npm" alt="npm version"></a>
+  <a href="https://github.com/jutaru-dev/envsonar/releases/latest"><img src="https://img.shields.io/github/v/release/jutaru-dev/envsonar?color=2f74ff&label=release" alt="latest release"></a>
+  <a href="https://github.com/marketplace/actions/envsonar"><img src="https://img.shields.io/badge/GitHub%20Action-Marketplace-2f74ff?logo=githubactions&logoColor=white" alt="GitHub Marketplace"></a>
+  <a href="https://github.com/jutaru-dev/envsonar/actions/workflows/ci.yml"><img src="https://github.com/jutaru-dev/envsonar/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+  <img src="https://img.shields.io/badge/dependencies-0-2f74ff" alt="zero dependencies">
+  <img src="https://img.shields.io/badge/node-%E2%89%A520-2f74ff" alt="node 20 or newer">
+  <img src="https://img.shields.io/badge/license-MIT-2f74ff" alt="MIT license">
+</p>
+
+<p align="center">
+  <img src="https://skillicons.dev/icons?i=ts,js,py,java,kotlin,scala,cs,go,php,ruby,rust,cpp,swift,dart,elixir&perline=15" alt="TypeScript, JavaScript, Python, Java, Kotlin, Scala, C#, Go, PHP, Ruby, Rust, C++, Swift, Dart, Elixir" height="40">
+  <br>
+  <sub>Reads 14 languages and the frameworks around them: Next.js, Vite, NestJS, ASP.NET Core, Spring Boot, Laravel, Rails, pydantic-settings, Docker Compose and more.</sub>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#in-ci">GitHub Action</a> ·
+  <a href="#what-it-understands">What it understands</a> ·
+  <a href="https://github.com/jutaru-dev/envsonar/releases">Releases</a>
+</p>
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/jutaru-dev/envsonar/main/assets/demo.svg" alt="envsonar on a monorepo: two keys missing from .env.example, one documented key nobody reads" width="100%">
@@ -43,6 +63,17 @@ Node.js 20 or newer. No install step and no config needed. `--fix` writes each k
 # read in apps/web/src/app/api/checkout/route.ts:3
 STRIPE_SECRET_KEY=
 ```
+
+## Install
+
+No install is needed to try it: `npx @jutaru-dev/envsonar` downloads the latest release and runs it. To keep a fixed version in a project:
+
+```sh
+npm install --save-dev @jutaru-dev/envsonar   # then "env:check": "envsonar" in package.json scripts
+npm install --global @jutaru-dev/envsonar     # or once for the whole machine: envsonar in any project
+```
+
+On GitHub, add the [Action](#in-ci) to a workflow: `uses: jutaru-dev/envsonar@v0` always runs the newest 0.x release. Every version, with what changed, is on the [releases page](https://github.com/jutaru-dev/envsonar/releases); envsonar is published to npm from CI with [provenance](https://docs.npmjs.com/generating-provenance-statements), so npm shows which commit and workflow built it.
 
 ## What it checks
 
