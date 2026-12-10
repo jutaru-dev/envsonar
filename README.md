@@ -1,17 +1,18 @@
-<h1 align="center">envsonar</h1>
-
 <p align="center">
-  <b>Catches the env vars your code reads but <code>.env.example</code> forgot, and knows which ones your framework reads for you.</b>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/jutaru-dev/envsonar/main/assets/banner-dark.svg">
+    <img src="https://raw.githubusercontent.com/jutaru-dev/envsonar/main/assets/banner-light.svg" alt="envsonar: catches the env vars your code reads but .env.example forgot, and knows which ones your framework reads for you" width="100%">
+  </picture>
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@jutaru-dev/envsonar"><img src="https://img.shields.io/npm/v/@jutaru-dev/envsonar?color=2f74ff&label=npm" alt="npm version"></a>
-  <a href="https://github.com/jutaru-dev/envsonar/releases/latest"><img src="https://img.shields.io/github/v/release/jutaru-dev/envsonar?color=2f74ff&label=release" alt="latest release"></a>
-  <a href="https://github.com/marketplace/actions/envsonar"><img src="https://img.shields.io/badge/GitHub%20Action-Marketplace-2f74ff?logo=githubactions&logoColor=white" alt="GitHub Marketplace"></a>
+  <a href="https://www.npmjs.com/package/@jutaru-dev/envsonar"><img src="https://img.shields.io/npm/v/@jutaru-dev/envsonar?color=13b28c&label=npm" alt="npm version"></a>
+  <a href="https://github.com/jutaru-dev/envsonar/releases/latest"><img src="https://img.shields.io/github/v/release/jutaru-dev/envsonar?color=13b28c&label=release" alt="latest release"></a>
+  <a href="https://github.com/marketplace/actions/envsonar"><img src="https://img.shields.io/badge/GitHub%20Action-Marketplace-13b28c?logo=githubactions&logoColor=white" alt="GitHub Marketplace"></a>
   <a href="https://github.com/jutaru-dev/envsonar/actions/workflows/ci.yml"><img src="https://github.com/jutaru-dev/envsonar/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
-  <img src="https://img.shields.io/badge/dependencies-0-2f74ff" alt="zero dependencies">
-  <img src="https://img.shields.io/badge/node-%E2%89%A520-2f74ff" alt="node 20 or newer">
-  <img src="https://img.shields.io/badge/license-MIT-2f74ff" alt="MIT license">
+  <img src="https://img.shields.io/badge/dependencies-0-13b28c" alt="zero dependencies">
+  <img src="https://img.shields.io/badge/node-%E2%89%A520-13b28c" alt="node 20 or newer">
+  <img src="https://img.shields.io/badge/license-MIT-13b28c" alt="MIT license">
 </p>
 
 <p align="center">
