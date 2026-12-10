@@ -138,7 +138,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: jutaru-dev/envsonar@v0   # or pin a release, @v0.4.1, or a full commit SHA
+      - uses: jutaru-dev/envsonar@v0   # or pin a release, @v0.4.2, or a full commit SHA
         # with:
         #   path: apps/api        # project directory, default "."
         #   args: --strict        # any CLI flags
@@ -147,7 +147,7 @@ jobs:
 The action runs the check once and exposes `errors` and `warnings` counts as step outputs. Any other CI, or a pinned npm version:
 
 ```yaml
-      - run: npx @jutaru-dev/envsonar@0.4.1
+      - run: npx @jutaru-dev/envsonar@0.4.2
 ```
 
 On GitHub Actions the findings also become annotations on the lines that caused them: the `STRIPE_SECRET_KEY` error shows up right on `route.ts:3` in the pull request diff. Elsewhere use `--format github` to force it, or `--json` for your own tooling.
