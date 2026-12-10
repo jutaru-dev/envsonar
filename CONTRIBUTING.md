@@ -35,4 +35,4 @@ Conventional Commits (`fix:`, `feat:`, `docs:`), one change per pull request. Wr
 
 ## Releases (maintainer)
 
-Bump the version in `package.json`, `src/cli.js` and the README's `npx` line, commit, and push `main`. The `release` workflow sees a version npm doesn't have yet, runs the tests, publishes through trusted publishing, tags `vX.Y.Z`, moves `v0` and creates the GitHub Release. A push without a version change releases nothing. If a run fails half-way, fix it and push again, or run the workflow by hand: every step skips what is already done.
+Bump the version in `package.json` and the README's `npx` line, commit, and push `main`. The `release` workflow sees a version npm doesn't have yet, runs the tests, publishes through trusted publishing, tags `vX.Y.Z`, moves `v0` and creates the GitHub Release. A push without a version change releases nothing. If a run fails half-way, fix it and push again, or run the workflow by hand: every step skips what is already done.

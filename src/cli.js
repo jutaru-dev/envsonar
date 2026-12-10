@@ -6,7 +6,8 @@ import { check, fixText } from "./check.js";
 import { parseEnv } from "./parse.js";
 import { scanProject } from "./scan.js";
 
-export const VERSION = "0.4.1";
+/** read from package.json, which npm always ships, so a release bumps the version in one place */
+export const VERSION = /** @type {{ version: string }} */ (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))).version;
 
 const HELP = `envsonar ${VERSION} — find env vars your code reads but .env.example forgot. Never prints a value.
 

@@ -47,12 +47,6 @@ jobs:
           if $on_npm && $has_tag && $has_release; then todo=false; else todo=true; fi
           { echo "name=$name"; echo "version=$version"; echo "tag=$tag"; echo "on_npm=$on_npm"; echo "has_tag=$has_tag"; echo "todo=$todo"; } >> "$GITHUB_OUTPUT"
 
-      - name: src/cli.js reports the same version
-        if: steps.state.outputs.todo == 'true'
-        env:
-          VERSION: ${{ steps.state.outputs.version }}
-        run: node -e "import('./src/cli.js').then(m => { if (m.VERSION !== process.env.VERSION) { console.error('::error::package.json is ' + process.env.VERSION + ', src/cli.js VERSION is ' + m.VERSION); process.exit(1) } })"
-
       # trusted publishing needs npm 11.5.1 or later
       - if: steps.state.outputs.todo == 'true'
         run: npm install -g npm@11
