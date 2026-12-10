@@ -138,7 +138,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: jutaru-dev/envsonar@v0
+      - uses: jutaru-dev/envsonar@v0   # or pin a release, @v0.4.1, or a full commit SHA
         # with:
         #   path: apps/api        # project directory, default "."
         #   args: --strict        # any CLI flags
@@ -207,7 +207,7 @@ const findings = check({
 
 ## Tested on real projects
 
-Before a release, envsonar runs on a corpus of 58 open-source repositories, and the results are compared with what a broad search of the code finds, and with the previous version. The corpus is a test bed: none of these projects uses or endorses envsonar.
+Before a release, envsonar runs on a corpus of 58 open-source repositories, and the results are compared with what a broad search of the code finds, and with the previous version. The list, each repository pinned to the commit it was checked at, is [`scripts/corpus.json`](scripts/corpus.json), and `node scripts/corpus.js <dir>` reruns it. The corpus is a test bed: none of these projects uses or endorses envsonar.
 
 | Stack | Projects |
 | --- | --- |

@@ -1,0 +1,234 @@
+[
+  {
+    "repo": "appsmithorg/appsmith",
+    "commit": "7b15245dca04a683ca0e4058ebe4129d4bcf6676"
+  },
+  {
+    "repo": "binwiederhier/ntfy",
+    "commit": "8669d8f55d00c2c3b1681c69cafedc5367f610cc"
+  },
+  {
+    "repo": "bitwarden/server",
+    "commit": "cc3ec2b76dd51a28aad9e24c451b5acfd1bc375c"
+  },
+  {
+    "repo": "BookStackApp/BookStack",
+    "commit": "a2228ecc0f3a643ab6951430e4c54fd50343bc11"
+  },
+  {
+    "repo": "Budibase/budibase",
+    "commit": "972d8929149b4b5c03fd182ce9401dd72240748f"
+  },
+  {
+    "repo": "calcom/cal.com",
+    "commit": "ae027bb70e694e2d2c44569f398d6cbcee0389b1"
+  },
+  {
+    "repo": "chatwoot/chatwoot",
+    "commit": "829c3ab282079c11c92f4d2da75c750f42e3d855"
+  },
+  {
+    "repo": "dani-garcia/vaultwarden",
+    "commit": "6d5797bf5246d40a893b664fba6ccd2ef936812e"
+  },
+  {
+    "repo": "danny-avila/LibreChat",
+    "commit": "7b580c48848bfefd26d5777eb8cd1ca87f8ac9d9"
+  },
+  {
+    "repo": "DependencyTrack/dependency-track",
+    "commit": "e97ab58e8bbc36b62c33ad30ab06b3ce23b73b3a"
+  },
+  {
+    "repo": "docmost/docmost",
+    "commit": "9974682ab98b9bf1f7eb4f7f62fc475e07738c4a"
+  },
+  {
+    "repo": "documenso/documenso",
+    "commit": "c1ab97e729916bab8794be59ac16c0e0598ae0a8"
+  },
+  {
+    "repo": "dubinc/dub",
+    "commit": "d491d094ff6d0285916338ce9df27a21690df4e8"
+  },
+  {
+    "repo": "fastapi/full-stack-fastapi-template",
+    "commit": "a79cf1cd4c4b3884b24a9361844726736ae423fb"
+  },
+  {
+    "repo": "firefly-iii/firefly-iii",
+    "commit": "18542db456d7324d2572e9e8d6f5974f463d1960"
+  },
+  {
+    "repo": "firezone/firezone",
+    "commit": "acf8266a4cd811c860c2742af5be67f65adca351"
+  },
+  {
+    "repo": "formbricks/formbricks",
+    "commit": "03865b2ff3f2108164d294c9013cccb337015850"
+  },
+  {
+    "repo": "ggml-org/llama.cpp",
+    "commit": "e4a2ac7517883090d7858d9a557df3e2d38870c4"
+  },
+  {
+    "repo": "go-shiori/shiori",
+    "commit": "aebb4021a56048eed4c8feb325399be5f46e5470"
+  },
+  {
+    "repo": "halo-dev/halo",
+    "commit": "1f074391d06f6a0e379925b98a9220756c8510e7"
+  },
+  {
+    "repo": "hatchet-dev/hatchet",
+    "commit": "07b112aa90e0f709a8120db469659a9fd992ef04"
+  },
+  {
+    "repo": "healthchecks/healthchecks",
+    "commit": "08c33eb8e40248652dfb0e12ceab63fe17ad304e"
+  },
+  {
+    "repo": "hoppscotch/hoppscotch",
+    "commit": "f690151d3f262c97305f87ddf141c6c39699b21e"
+  },
+  {
+    "repo": "immich-app/immich",
+    "commit": "a703878dd77033f004c065951ab13622e35190bf"
+  },
+  {
+    "repo": "Infisical/infisical",
+    "commit": "86665fcdedb1b3dd82b0c84c5fc764c1858306f0"
+  },
+  {
+    "repo": "Kareadita/Kavita",
+    "commit": "7428bab014fa02dc6254309a65af732b38a8a9ee"
+  },
+  {
+    "repo": "kestra-io/kestra",
+    "commit": "c1d5d0704780010bbff58537592317fe50417344"
+  },
+  {
+    "repo": "koel/koel",
+    "commit": "b5a0069bcc20c67ba6aff429e7c59b4db7f8c73e"
+  },
+  {
+    "repo": "KRTirtho/spotube",
+    "commit": "8fbb86ea430c663362832a790f60914e2371fe5b"
+  },
+  {
+    "repo": "langgenius/dify",
+    "commit": "8394eb190b16544e0d6c8b005fd18d7f07a00e71"
+  },
+  {
+    "repo": "LemmyNet/lemmy",
+    "commit": "15d30a45713e062f73c6ffe5118e42b8f219afc6"
+  },
+  {
+    "repo": "lichess-org/lila",
+    "commit": "63b61af64fcb1e58e0f35c0c742b242ed22d58f3"
+  },
+  {
+    "repo": "lichess-org/mobile",
+    "commit": "08d3fda1828bc35ac4c0544214505d30ae16b3bb"
+  },
+  {
+    "repo": "linkwarden/linkwarden",
+    "commit": "a244b74bc31e9fdba3ec5c9c760d7fb05d732292"
+  },
+  {
+    "repo": "livebook-dev/livebook",
+    "commit": "cdc0890a230203c6c0762335e9474b6d63eb7b3d"
+  },
+  {
+    "repo": "lldap/lldap",
+    "commit": "92e8ae2c949ba68b8008c4783128557f6e5d0a59"
+  },
+  {
+    "repo": "lobehub/lobe-chat",
+    "commit": "2d28b57a0e8a4f9824dce40cf08e15af602b47dc"
+  },
+  {
+    "repo": "lukevella/rallly",
+    "commit": "4ce538c0449aee17afd18dacf1b33f08cc931100"
+  },
+  {
+    "repo": "mastodon/mastodon",
+    "commit": "c89a650f2d2fd306b3ab5778fbd959a78a02530d"
+  },
+  {
+    "repo": "mealie-recipes/mealie",
+    "commit": "40e90111cf75692d92bbc0746ebee4cc7aa0e4ac"
+  },
+  {
+    "repo": "medusajs/medusa",
+    "commit": "6f1009668857e595a5d476d2137e07dabe26d4ec"
+  },
+  {
+    "repo": "monicahq/monica",
+    "commit": "1ee9cabc506de8192280ed9bd4e738955c49aa8f"
+  },
+  {
+    "repo": "n8n-io/n8n",
+    "commit": "a69fbd8afeb84bf8aee0461c83d13e7b2c613d44"
+  },
+  {
+    "repo": "neovim/neovim",
+    "commit": "4003f6c8d346fbc648fe117d6b850c2645d9aea7"
+  },
+  {
+    "repo": "novuhq/novu",
+    "commit": "8d9ccb7135dddc07bb6c57482f6e1f52f55ca896"
+  },
+  {
+    "repo": "open-webui/open-webui",
+    "commit": "926f826eaef6179c092a936eede6c7363e425975"
+  },
+  {
+    "repo": "outline/outline",
+    "commit": "d37034019a32f3d3b330d39a3d37fa06c7b5b562"
+  },
+  {
+    "repo": "paperless-ngx/paperless-ngx",
+    "commit": "5b5d4c3491845fdf2ccf787bc4f5bee312ba4c8d"
+  },
+  {
+    "repo": "plausible/analytics",
+    "commit": "feea206784e1e4e92ddff919ac8d97cb8120a643"
+  },
+  {
+    "repo": "pocket-id/pocket-id",
+    "commit": "7c74cb2cac335016fbfc7e528bb22f6bccc1ff71"
+  },
+  {
+    "repo": "saleor/saleor",
+    "commit": "f2f4d44476e0237916c37ff3cffcda2e8b87af8e"
+  },
+  {
+    "repo": "shadcn-ui/taxonomy",
+    "commit": "298a8857c7128a0d121e7f699dfd729f23b3966d"
+  },
+  {
+    "repo": "SwiftPackageIndex/SwiftPackageIndex-Server",
+    "commit": "a4b6943058dbf28f6cfc51ceb2b93f0f28a3501b"
+  },
+  {
+    "repo": "tolgee/tolgee-platform",
+    "commit": "2a088d5848206a6653390c8816883a6304308322"
+  },
+  {
+    "repo": "TryGhost/Ghost",
+    "commit": "6b2857a446a04244adc88d5b4e680b2de62cf5a9"
+  },
+  {
+    "repo": "twentyhq/twenty",
+    "commit": "027c5c3266a24985221e7392a0ebe4a0509acda2"
+  },
+  {
+    "repo": "usememos/memos",
+    "commit": "a8689b759acd4518bc74044b66a682223a49d539"
+  },
+  {
+    "repo": "vercel/commerce",
+    "commit": "f7521d57d29f0eb3d23c1399cf9bb299d61fcd21"
+  }
+]
