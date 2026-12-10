@@ -1,0 +1,80 @@
+name: release
+
+# Push a version tag (git push origin v0.4.1) and this publishes the npm package with provenance,
+# moves the v0 tag the Action is used by, and creates the GitHub Release.
+# npm trusts this workflow by name (trusted publishing): no token is stored anywhere.
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: write # move v0, create the release
+  id-token: write # npm trusted publishing
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: tag matches package.json and is on main
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "::error::tag $GITHUB_REF_NAME but package.json says $version"; exit 1; }
+          node -e "import('./src/cli.js').then(m => { if (m.VERSION !== '$version') { console.error('::error::src/cli.js VERSION is ' + m.VERSION); process.exit(1) } })"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+
+      # trusted publishing needs npm 11.5.1 or later
+      - run: npm install -g npm@11
+
+      - run: npm ci
+      - run: npm test
+      - run: npx tsc -p jsconfig.json
+
+      - name: publish to npm
+        run: |
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          if npm view "$name@$version" version >/dev/null 2>&1; then
+            echo "$name@$version is already on npm, skipping"
+          else
+            npm publish --access public --provenance
+          fi
+
+      - name: move v0 to this release
+        run: |
+          git tag -f v0 "$GITHUB_SHA"
+          git push origin v0 --force
+
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$GITHUB_SHA^" 2>/dev/null || true)
+          {
+            echo "## Changes"
+            echo
+            git log --no-merges --format='- %s' "${previous:+$previous..}$GITHUB_SHA" | grep -v '^- chore: release' || true
+            echo
+            echo '```yaml'
+            echo "- run: npx @jutaru-dev/envsonar@${GITHUB_REF_NAME#v}"
+            echo '```'
+          } > notes.md
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME exists, leaving it as is"
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+          fi

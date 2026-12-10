@@ -32,3 +32,7 @@ Open an issue with the few lines of code that read the variable and what envsona
 ## Style
 
 Conventional Commits (`fix:`, `feat:`, `docs:`), one change per pull request. Write comments only where the code can't say it itself.
+
+## Releases (maintainer)
+
+Bump the version in `package.json`, `src/cli.js` and the README's `npx` line, commit, then push `main` and a `vX.Y.Z` tag. The `release` workflow checks that the tag matches the version, runs the tests, publishes to npm through trusted publishing, moves `v0` and creates the GitHub Release.
