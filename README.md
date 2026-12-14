@@ -224,6 +224,13 @@ Before a release, envsonar runs on a corpus of 58 open-source repositories, and 
 
 Runs on it found and fixed crashes on unusual files, regular expressions that slowed down on long lines, and reads envsonar didn't know yet (clap `env = "X"` attributes, Rails ERB config, Spring `${X}`), each now covered by a test.
 
+### Fixes merged upstream
+
+Some of what it found was worth sending back:
+
+- [outline/outline#14933](https://github.com/outline/outline/pull/14933): nine options the code reads were missing from `.env.sample`, including OIDC discovery and custom SMTP servers.
+- [koel/koel#3143](https://github.com/koel/koel/pull/3143): `.env.example` listed five `SQS_*` names that nothing reads; the queue config reads others.
+
 ## Alternatives
 
 There are plenty of tools around `.env` files; pick the one that matches the job.
