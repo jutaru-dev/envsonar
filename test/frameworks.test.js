@@ -118,8 +118,26 @@ test("JS: aliases, envalid, zod and t3-env schemas, SvelteKit $env", () => {
   assert.deepEqual(keys("cleanEnv(process.env, {\n  PORT: port({ default: 3000 }),\n  DB_URL: url(),\n})", "env.ts"), ["PORT", "DB_URL"]);
   const zod = "const schema = z.object({\n  DATABASE_URL: z.string().url(),\n  LOG_LEVEL: z.string().default('info'),\n});\nexport const env = schema.parse(process.env);";
   assert.deepEqual(extractKeys(zod, "env.ts").map((f) => [f.key, Boolean(f.optional)]), [["DATABASE_URL", false], ["LOG_LEVEL", true]]);
+  // a helper around the schema, and a schema named above (Infisical)
+  const wrapped = "const flag = z.enum(['true', 'false']);\nconst s = z.object({\n  A: zpStr(z.string().optional()),\n  B: zpStr(z.string()),\n  C: flag.default('false'),\n  D: other.thing(),\n});\ns.safeParse(process.env);";
+  assert.deepEqual(extractKeys(wrapped, "env.ts").map((f) => `${f.key}${f.optional ? "?" : ""}`), ["A?", "B", "C?"]);
+  const own = "const flag = z.string().optional();\nconst url = zpStr(\n  z.string().refine((v) => { const u = new URL(v); return u.ok; }).optional()\n);\nconst id = z.string();\nconst alias = url;\nconst s = z.object({ A: flag, B: url, C: id, D: alias });\nconst env = s.parse(process.env);\nexport const cfg = { E: env.A };";
+  assert.deepEqual(extractKeys(own, "env.ts").map((f) => `${f.key}${f.optional ? "?" : ""}`), ["A?", "B?", "C", "D?"], "a named schema brings its own .optional()");
   assert.deepEqual(keys("const s = z.object({ NOT_ENV: z.string() })", "schema.ts"), [], "zod alone is not an env schema");
   assert.deepEqual(keys("import { PUBLIC_API } from '$env/static/public';\nimport { env } from '$env/dynamic/private';\nenv.SECRET", "+page.server.ts"), ["PUBLIC_API", "SECRET"]);
+});
+
+test("JS: optional chaining, `?? {}` and the environment as a parameter", () => {
+  assert.deepEqual(keys("import.meta.env?.VITE_NAME; process?.env?.A; process.env?.['B']", "a.ts").sort(), ["A", "B", "VITE_NAME"]);
+  assert.deepEqual(keys("const { PORT, HOST } = process.env ?? {};\nconst env = process.env || {};\nenv.TOKEN", "a.js").sort(), ["HOST", "PORT", "TOKEN"]);
+  assert.deepEqual(keys("export function options(\n  env: NodeJS.ProcessEnv = process.env,\n  uri = env.MONGO_URI,\n) { return env.POOL_SIZE; }", "db.ts").sort(), ["MONGO_URI", "POOL_SIZE"]);
+  assert.deepEqual(keys("const load = (vars = process.env) => vars.API_URL + vars.length;", "a.js"), ["API_URL"]);
+  assert.deepEqual(extractKeys("export const onCloudRun = (env: NodeJS.ProcessEnv) => Boolean(env.K_SERVICE);", "a.ts").map((f) => f.optional), [true], "probing a parameter doesn't require the key");
+  assert.deepEqual(keys("function f(env: Settings) { return env.API_URL; }", "a.ts"), [], "a parameter of another type isn't a read");
+});
+
+test("JS: env.KEY from an unknown object only keeps a documented key from being called unused", () => {
+  assert.deepEqual(findings({ "limits.ts": "const { env } = deps;\nexport const max = env.LOGIN_MAX ?? 7; env.OTHER_LIMIT;" }, "LOGIN_MAX=\nSTALE=\n"), ["unused STALE"]);
 });
 
 test("defaults: ??, ||, Python and PHP second argument, compose :-", () => {
@@ -178,6 +196,9 @@ test("Clerk: keys its SDK reads on its own are not unused; other keys still are"
 test("Laravel: framework config keys are not reported as unused", () => {
   const files = { "composer.json": JSON.stringify({ require: { "laravel/framework": "^11.0" } }), "config/app.php": "'name' => env('APP_NAME', 'Laravel'),", "artisan": "" };
   assert.deepEqual(findings(files, "APP_NAME=\nAPP_KEY=\nDB_PASSWORD=\nMAIL_MAILER=\nSTRIPE_SECRET=\n"), ["unused STRIPE_SECRET"]);
+  assert.deepEqual(findings(files, "APP_NAME=\nMAILERSEND_API_KEY=\n"), ["unused MAILERSEND_API_KEY"]);
+  const withDriver = { ...files, "composer.json": JSON.stringify({ require: { "laravel/framework": "^11.0", "mailersend/laravel-driver": "^3.0" } }) };
+  assert.deepEqual(findings(withDriver, "APP_NAME=\nMAILERSEND_API_KEY=\n"), []);
 });
 
 test("nested compose interpolation finds both keys", () => {

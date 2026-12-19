@@ -340,6 +340,11 @@ test("Viper AutomaticEnv with or without a prefix, BindEnv names; Rust config cr
   const rust = 'let s = Config::builder().add_source(Environment::with_prefix("APP").separator("__")).build()?;';
   assert.deepEqual(unusedOnly({ ".env.example": "APP__DATABASE__URL=\nSTALE_KEY=\n", "src/main.rs": rust }), ["unused STALE_KEY"]);
   assert.deepEqual(unusedOnly({ ".env.example": "SHOP_PORT=\nSTALE_KEY=\n", "main.go": 'envconfig.Process("shop", &cfg)' }), ["unused STALE_KEY"]);
+  // a settings macro that builds the variable name from the field (Vaultwarden)
+  const fields = "make_config! {\n  mail {\n    /// Port |> SMTP port\n    smtp_port: u16, true, def, 587;\n  },\n}";
+  const macro = `macro_rules! make_config { ($name:ident, $ty:ident) => { get_env(pastey::paste!(stringify!([<$name:upper>]))) }; }\n${fields}`;
+  assert.deepEqual(unusedOnly({ ".env.example": "SMTP_PORT=\nSTALE_KEY=\n", "src/config.rs": macro }), ["unused STALE_KEY"]);
+  assert.deepEqual(unusedOnly({ ".env.example": "SMTP_PORT=\n", "src/config.rs": fields }), ["unused SMTP_PORT"]);
   // a BindEnv name is a read like any other: --list shows it
   const listed = JSON.parse(cli(["--list", "--json"], project({ "main.go": go })).out).keys;
   assert.ok(listed.DATABASE_HOST);

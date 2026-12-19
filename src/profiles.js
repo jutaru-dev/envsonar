@@ -115,6 +115,11 @@ export const PROFILES = [
     markers: ["composer:laravel/cashier"],
     keys: ["CASHIER_*", "STRIPE_KEY", "STRIPE_SECRET", "STRIPE_WEBHOOK_SECRET", "STRIPE_WEBHOOK_TOLERANCE"],
   },
+  {
+    source: "MailerSend for Laravel",
+    markers: ["composer:mailersend/laravel-driver"],
+    keys: ["MAILERSEND_API_KEY", "MAILERSEND_API_HOST", "MAILERSEND_API_PROTO", "MAILERSEND_API_VERSION", "MAILERSEND_API_PATH"],
+  },
   { source: "Laravel Telescope", markers: ["composer:laravel/telescope"], keys: ["TELESCOPE_*"] },
   { source: "Laravel Passport", markers: ["composer:laravel/passport"], keys: ["PASSPORT_*"] },
   { source: "Laravel Horizon", markers: ["composer:laravel/horizon"], keys: ["HORIZON_*"] },

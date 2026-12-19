@@ -70,7 +70,9 @@ const UPPER_K = String.raw`(?<key>[A-Z][A-Z0-9_]*)`;
 const C_GETENV = String.raw`(?<![\w.>])(?:std::|::)?(?:secure_getenv|getenv|_wgetenv|qgetenv|qEnvironmentVariable(?:IsSet|IsEmpty)?)`;
 /** a narrow or wide string literal prefix: "X", L"X", u8"X" */
 const C_STR = String.raw`(?:L|u8|u|U)?"`;
-const JS_ENV = String.raw`(?:process\.env|import\.meta\.env|Bun\.env)`;
+const JS_ENV = String.raw`(?:process\??\.env|import\.meta\??\.env|Bun\.env)`;
+/** what may follow the environment in `const env = process.env ?? {}` */
+const JS_OR_EMPTY = String.raw`(?:\s*(?:\?\?|\|\|)\s*\{\s*\})?`;
 const NET_PATH = String.raw`(?<path>[A-Za-z_][\w.-]*(?::[\w.-]+)*)`;
 
 /** @param {string} source */
@@ -203,7 +205,7 @@ function regexEnd(text, at) {
 }
 
 /**
- * The expression that starts at `from` and runs to the next top-level `,` or the closing bracket:
+ * The expression that starts at `from` and runs to the next top-level `,` or `;`, the closing bracket or the next declaration:
  * `z.coerce\n  .number()\n  .default(3000)` as one piece, however a formatter wrapped it.
  *
  * @param {string} text
@@ -218,7 +220,8 @@ function expressionAt(text, from) {
     else if (ch === ")" || ch === "]" || ch === "}") {
       if (depth === 0) return text.slice(from, i);
       depth--;
-    } else if (ch === "," && depth === 0) return text.slice(from, i);
+    } else if (depth === 0 && (ch === "," || ch === ";")) return text.slice(from, i);
+    else if (depth === 0 && ch === "\n" && /^\n[ \t]*(?:export|const|let|var|function|type|interface|class)\b/.test(text.slice(i, i + 80))) return text.slice(from, i);
   }
   return text.slice(from, limit);
 }
@@ -238,7 +241,7 @@ function readsVia(text, alias, sink, lang) {
     { re: re(String.raw`(?<![\w$.])${n}\[\s*${Q}${K}${QS}\s*\]`), member: true },
     { re: re(String.raw`(?<![\w$.])${n}\.(?:get|setdefault|pop)\(\s*${Q}${K}${QS}`), call: true },
   ];
-  if (lang === "js") patterns.push({ re: re(String.raw`(?<![\w$.])${n}\.${K}\b(?!\s*\()`), member: true });
+  if (lang === "js") patterns.push({ re: re(String.raw`(?<![\w$.])${n}\??\.${K}\b(?!\s*\()`), member: true });
   // a short alias such as `env` also shows up in strings: "env.ts" is not a read of `ts`
   const strings = lang === "js" ? stringRanges(text) : [];
   applyPatterns(text, patterns, sink, (at) => strings.some(([a, b]) => a <= at && at < b));
@@ -274,8 +277,8 @@ function stringRanges(text) {
 
 /** @param {string} text @param {Sink} sink */
 function jsExtra(text, sink) {
-  // const { A, B: alias, C = "x" } = process.env
-  for (const m of text.matchAll(re(String.raw`\{([^{}]*)\}\s*=\s*${JS_ENV}\s*(?=[;\n)]|$)`))) {
+  // const { A, B: alias, C = "x" } = process.env ?? {}
+  for (const m of text.matchAll(re(String.raw`\{([^{}]*)\}\s*=\s*${JS_ENV}${JS_OR_EMPTY}\s*(?=[;\n)]|$)`))) {
     const line = sink.lineAt(m.index ?? 0);
     for (const part of m[1].split(",")) {
       const name = part.trim().split(/[:=\s]/)[0];
@@ -283,7 +286,14 @@ function jsExtra(text, sink) {
     }
   }
 
-  const aliases = [...text.matchAll(re(String.raw`\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*${JS_ENV}\s*(?=[;\n]|$)`))].map((m) => m[1]);
+  const aliases = [...text.matchAll(re(String.raw`\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*${JS_ENV}${JS_OR_EMPTY}\s*(?=[;\n]|$)`))].map((m) => m[1]);
+  // a parameter that holds the environment: `(env: NodeJS.ProcessEnv = process.env)`, `(env = process.env)`
+  const params = new Set(
+    [
+      ...text.matchAll(/[(,]\s*([A-Za-z_$][\w$]*)\??\s*:\s*(?:NodeJS\s*\.\s*)?ProcessEnv\b/g),
+      ...text.matchAll(re(String.raw`[(,]\s*([A-Za-z_$][\w$]*)\s*(?::[^=,(){}]{1,80})?=\s*${JS_ENV}\s*(?=[,)])`)),
+    ].map((m) => m[1]),
+  );
 
   // SvelteKit: import { PUBLIC_API } from "$env/static/public"; import { env } from "$env/dynamic/private"
   for (const m of text.matchAll(/import\s*\{([^{}]*)\}\s*from\s*['"]\$env\/(static|dynamic)\/(?:public|private)['"]/g)) {
@@ -295,6 +305,11 @@ function jsExtra(text, sink) {
     }
   }
   for (const alias of aliases) readsVia(text, alias, sink, "js");
+  // the name may mean something else outside that function, so only UPPER_SNAKE members count; and as optional: such
+  // functions mostly probe (`if (env.K_SERVICE)`), and a caller may pass another object
+  /** @type {Sink} */
+  const upperOnly = { ...sink, add: (key, line, flags) => void (/^[A-Z][A-Z0-9_]*$/.test(key) && sink.add(key, line, { ...flags, optional: true })) };
+  for (const param of params) if (!aliases.includes(param)) readsVia(text, param, upperOnly, "js");
 
   // a module that hands out the environment, read elsewhere through its import:
   // `export default withFileSecrets(process.env)`, `module.exports = process.env`, `export const env = process.env`
@@ -319,7 +334,7 @@ function jsExtra(text, sink) {
     sink.importDecl({ local: m[1], imported: "default", spec: m[2] });
   }
 
-  for (const m of text.matchAll(re(String.raw`\b${JS_ENV}\[([^\]\n]{1,80})\]`))) {
+  for (const m of text.matchAll(re(String.raw`\b${JS_ENV}(?:\?\.)?\[([^\]\n]{1,80})\]`))) {
     if (!/^\s*(['"`])[A-Za-z_]\w*\1\s*$/.test(m[1])) sink.dynamic(m[0], sink.lineAt(m.index ?? 0));
   }
 
@@ -341,10 +356,23 @@ function jsExtra(text, sink) {
   }
   // zod schemas parsed from the environment, and @t3-oss/env: createEnv({ server: { DATABASE_URL: z.string() } })
   if (/\bcreateEnv\s*\(|\b(?:safeParse|parse)\(\s*(?:process\.env|import\.meta\.env)\b/.test(text)) {
-    for (const m of text.matchAll(/\b([A-Z][A-Z0-9_]*)\s*:\s*z\s*\./g)) {
+    // `PORT: z.string()`, the same inside a helper, `PORT: zpStr(z.string())`, or a schema named above, `DEBUG: zodStrBool.default("false")`
+    const z = String.raw`(?:[A-Za-z_$][\w$]*\(\s*){0,3}z\s*\.`;
+    const fallback = /\.\s*(?:default|optional)\s*\(/;
+    const startsWithZ = new RegExp(String.raw`^\s*${z}`);
+    // `const env = schema.parse(process.env)` is the parsed result, not a schema
+    const parsed = /^\s*[\w$]+\s*\.\s*(?:safeP|p)arse(?:Async)?\s*\(|\b(?:safeP|p)arse(?:Async)?\(\s*(?:\{\s*\.{3}\s*)?(?:process|import\.meta)\.env\b/;
+    /** @type {Map<string, boolean>} schemas declared in this file → do they have a fallback of their own */
+    const named = new Map();
+    for (const m of text.matchAll(/\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(?=([A-Za-z_$][\w$]*))/g)) {
       const expr = expressionAt(text, (m.index ?? 0) + m[0].length);
+      if ((named.has(m[2]) || startsWithZ.test(expr)) && !parsed.test(expr)) named.set(m[1], Boolean(named.get(m[2])) || fallback.test(expr));
+    }
+    for (const m of text.matchAll(/\b([A-Z][A-Z0-9_]*)\s*:\s*(?=([A-Za-z_$][\w$]*))/g)) {
+      const expr = expressionAt(text, (m.index ?? 0) + m[0].length);
+      if (!named.has(m[2]) && !startsWithZ.test(expr)) continue;
       // the schema decides: t3-env's `runtimeEnv: { PORT: process.env.PORT }` only passes the value through
-      sink.add(m[1], sink.lineAt(m.index ?? 0), { optional: /\.\s*(?:default|optional)\s*\(/.test(expr), schema: true });
+      sink.add(m[1], sink.lineAt(m.index ?? 0), { optional: Boolean(named.get(m[2])) || fallback.test(expr), schema: true });
     }
   }
 }
@@ -749,7 +777,7 @@ function goExtra(text, sink) {
   if (!/\.AutomaticEnv\(\s*\)/.test(text)) return;
   const prefix = /\.SetEnvPrefix\(\s*"([\w-]{1,60})"\s*\)/.exec(text);
   if (prefix) envPrefix(sink, "Viper", prefix[1]);
-  else for (const m of text.matchAll(/\bviper\.Get\w{0,20}\(\s*"([\w.-]{1,100})"/g)) sink.mark(`envkey:${m[1].toUpperCase().replace(/[.-]/g, "_")}`);
+  else for (const m of text.matchAll(/\bviper\.Get\w{0,20}\(\s*"([\w.-]{1,100})"/g)) sink.mark(`envkey:Viper|${m[1].toUpperCase().replace(/[.-]/g, "_")}`);
 }
 
 /**
@@ -771,6 +799,10 @@ function rustExtra(text, sink) {
     const field = /^(?:\s*(?:#\[[^\]]{0,600}\]|\/\/[^\n]*))*\s*(?:pub(?:\([\w:]+\))?\s+)?\w+\s*:\s*(\w+)/.exec(text.slice(end, end + 1500));
     const optional = /\bdefault_value|\bdefault_missing_value/.test(m[1]) || /^(?:Option|bool|Vec)$/.test(field?.[1] ?? "");
     sink.add(env[1], sink.lineAt((m.index ?? 0) + m[0].indexOf(env[0])), { optional });
+  }
+  // a settings macro that reads each field by its uppercased name, `stringify!([<$name:upper>])`: `smtp_port: u16, true, def, 587;`
+  if (/\bstringify!\(\s*\[<\s*\$\w+:upper\s*>\]/.test(text)) {
+    for (const m of text.matchAll(/^[ \t]*([a-z][a-z0-9_]{0,100})[ \t]*:[ \t]*\w+[ \t]*,[ \t]*\S/gm)) sink.mark(`envkey:Rust config macro|${m[1].toUpperCase()}`);
   }
   if (!/\buse\s+std::env::(?:var\b|\{[^}]*\bvar\b)/.test(text)) return;
   for (const m of text.matchAll(/(?<![\w.:])var(?:_os)?\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\)(\s*\.\s*(?:ok|is_ok|is_err|is_some|is_none|unwrap_or\w*|map_or\w*)\b)?/g)) {
@@ -824,11 +856,13 @@ export const LANGUAGES = [
     test: byExt(".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".astro"),
     comments: COMMENT_STYLES.js,
     patterns: [
-      { re: re(String.raw`\b${JS_ENV}\.${K}\b(?!\s*\()`), member: true },
-      { re: re(String.raw`\b${JS_ENV}\[\s*${Q}${K}${QS}\s*\]`), member: true },
+      { re: re(String.raw`\b${JS_ENV}\??\.${K}\b(?!\s*\()`), member: true },
+      { re: re(String.raw`\b${JS_ENV}(?:\?\.)?\[\s*${Q}${K}${QS}\s*\]`), member: true },
       { re: re(String.raw`\bDeno\.env\.get\(\s*${Q}${K}${QS}`), call: true },
     ],
     extra: jsExtra,
+    // `deps.env.LOGIN_MAX`, `const { env } = deps; env.LOGIN_MAX`: maybe not the environment, but enough not to call the key unused
+    mentions: (text) => [...text.matchAll(/\benv\??\.([A-Z][A-Z0-9_]*)\b/g)].map((m) => m[1]),
   },
   { name: "Vite index.html", test: byName(/^index\.html$/i), comments: COMMENT_STYLES.html, patterns: [{ re: /%(?<key>[A-Z][A-Z0-9_]*)%/g }] },
   {
@@ -1477,13 +1511,15 @@ export function scanProject(root, options = {}) {
     const hit = keyMatcher(profile.markers);
     if (all.some(hit)) result.implicit.push({ source: profile.source, keys: profile.keys });
   }
-  // config libraries reading a whole prefix (`envprefix:Viper|APP_`) or keys named only as config paths (`envkey:DB_HOST`)
+  // config libraries reading a whole prefix (`envprefix:Viper|APP_`) or keys named in another form (`envkey:Viper|DB_HOST`)
   /** @type {Map<string, string[]>} */
   const bySource = new Map();
   for (const m of all) {
-    const prefixed = /^envprefix:(.+)\|(.+)$/.exec(m);
-    const [source, key] = prefixed ? [prefixed[1], `${prefixed[2]}*`] : m.startsWith("envkey:") ? ["Viper", m.slice(7)] : [];
-    if (source && key) bySource.set(source, [...(bySource.get(source) ?? []), key]);
+    const named = /^env(prefix|key):(.+)\|(.+)$/.exec(m);
+    if (!named) continue;
+    const source = named[2];
+    const key = named[1] === "prefix" ? `${named[3]}*` : named[3];
+    bySource.set(source, [...(bySource.get(source) ?? []), key]);
   }
   for (const [source, keys] of bySource) result.implicit.push({ source, keys });
 
